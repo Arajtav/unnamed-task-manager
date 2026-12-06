@@ -7,15 +7,14 @@ import { gqlClient } from "../graphql";
 import { gql } from "@urql/core";
 import { handleAuthError } from "../auth";
 import { useAlert } from "../contexts/alertContext";
-import SearchString from "search-string";
 import Fuse from "fuse.js";
-import { dbg } from "../debug";
 import { useNavigate, useParams } from "@solidjs/router";
 import { Title } from "@solidjs/meta";
 import { useTimeTracking } from "../contexts/clientAppDataContext";
 import { PreviewTaskRaw, processPreviewTask, UserFromEmail } from "../gqlTypes";
 import { CircleXIcon } from "lucide-solid";
 import TaskForm from "../components/TaskForm";
+import { newSearch } from "../search";
 
 function matchesUser(a: UserFromEmail, assignee: string) {
     return a.email.includes(assignee) || a.user?.handle?.includes(assignee);
@@ -30,130 +29,41 @@ export default function Board() {
     const { isTracking } = useTimeTracking();
     const [createTaskStatus, setCreateTaskStatus] = createSignal<string | null>(null);
 
-    // TODO: This won't accept some cursed emails but we probably should not allow them anyways, it was a mistake.
-    const filters = createMemo(() => {
-        const parsed = SearchString.parse(boardNav.search);
+    const { addFilter, results: filteredTasks } = newSearch(
+        () => boardNav.search,
+        () => board.tasks,
+        (tasks, free) =>
+            new Fuse(tasks, { keys: ["title"], threshold: 0.4 })
+                .search(free.join(" "))
+                .map(result => result.item)
+    );
 
-        let archived: boolean | undefined;
-        let tracking: boolean | undefined;
-        const authors = new Set<string>();
-        const notAuthors = new Set<string>();
-        const assignees = new Set<string>();
-        const notAssignees = new Set<string>();
-        const labels = new Set<string>();
-        const notLabels = new Set<string>();
-
-        for (const cond of parsed.getConditionArray()) {
-            switch (cond.keyword.toLowerCase()) {
-                case "archived": {
-                    const val = cond.value.toLowerCase() === "true";
-                    archived = val != cond.negated;
-                    break;
-                }
-                case "tracking": {
-                    const val = cond.value.toLowerCase() === "true";
-                    tracking = val != cond.negated;
-                    break;
-                }
-                case "author":
-                    if (cond.negated) {
-                        notAuthors.add(cond.value);
-                    } else {
-                        authors.add(cond.value);
-                    }
-                    break;
-                case "assignee":
-                    if (cond.negated) {
-                        notAssignees.add(cond.value);
-                    } else {
-                        assignees.add(cond.value);
-                    }
-                    break;
-                case "label":
-                    if (cond.negated) {
-                        notLabels.add(cond.value);
-                    } else {
-                        labels.add(cond.value);
-                    }
-                    break;
-            }
-        }
-
-        const textSegments = parsed.getTextSegments();
-        const searchTerm = textSegments
-            .filter(seg => !seg.negated)
-            .map(seg => seg.text)
-            .join(" ");
-
-        const excludedTerms = textSegments.filter(seg => seg.negated).map(seg => seg.text);
-
-        return {
-            archived,
-            tracking,
-            authors,
-            notAuthors,
-            assignees,
-            notAssignees,
-            labels,
-            notLabels,
-            searchTerm,
-            excludedTerms,
-        };
+    addFilter("archived", (negative, values, t) => {
+        const val = values[values.length - 1].toLowerCase() === "true";
+        return (val === (t.archivedAt != null)) != negative;
     });
 
-    const filteredTasks = createMemo(() => {
-        let filtered = board.tasks;
-        const f = dbg(filters());
-
-        if (f.archived !== undefined) {
-            filtered = filtered.filter(t => (t.archivedAt != null) == f.archived);
-        }
-
-        if (f.tracking !== undefined) {
-            filtered = filtered.filter(t => isTracking(t.id) == f.tracking);
-        }
-
-        if (f.authors.size > 0) {
-            const authors = [...f.authors];
-            filtered = filtered.filter(t => authors.some(author => matchesUser(t.author, author)));
-        }
-
-        for (const author of f.notAuthors) {
-            filtered = filtered.filter(t => !matchesUser(t.author, author));
-        }
-
-        for (const label of f.labels) {
-            filtered = filtered.filter(t => t.labels.some(l => l == label));
-        }
-
-        for (const label of f.notLabels) {
-            filtered = filtered.filter(t => !t.labels.some(l => l == label));
-        }
-
-        for (const assignee of f.assignees) {
-            filtered = filtered.filter(t => t.assignees.some(a => matchesUser(a, assignee)));
-        }
-
-        for (const assignee of f.notAssignees) {
-            filtered = filtered.filter(t => !t.assignees.some(a => matchesUser(a, assignee)));
-        }
-
-        if (f.searchTerm) {
-            const fuse = new Fuse(filtered, { keys: ["title"], threshold: 0.4 });
-            filtered = fuse.search(f.searchTerm).map(result => result.item);
-        }
-
-        if (f.excludedTerms.length > 0) {
-            filtered = filtered.filter(
-                t =>
-                    !f.excludedTerms.some(term =>
-                        t.title.toLowerCase().includes(term.toLowerCase())
-                    )
-            );
-        }
-
-        return filtered;
+    addFilter("tracking", (negative, values, t) => {
+        const val = values[values.length - 1].toLowerCase() === "true";
+        return (val === isTracking(t.id)) != negative;
     });
+
+    addFilter("author", (negative, values, t) => {
+        const hit = values.some(v => matchesUser(t.author, v));
+        return negative ? !hit : hit;
+    });
+
+    addFilter("assignee", (negative, values, t) =>
+        negative
+            ? !values.some(v => t.assignees.some(a => matchesUser(a, v)))
+            : values.every(v => t.assignees.some(a => matchesUser(a, v)))
+    );
+
+    addFilter("label", (negative, values, t) =>
+        negative
+            ? !values.some(v => t.labels.some(l => l == v))
+            : values.every(v => t.labels.some(l => l == v))
+    );
 
     const viewTask = createMemo(() => (params.taskId ? Number(params.taskId) : null));
 
