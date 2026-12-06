@@ -20,6 +20,8 @@ import {
     newSearch,
     newSingleValueFilter,
     newTrueFalseFilter,
+    parseDate,
+    parseDuration,
 } from "../search";
 import { t } from "../i18n";
 
@@ -55,6 +57,11 @@ export default function Board() {
     addFilter(
         "tracking",
         newTrueFalseFilter(t => isTracking(t.id))
+    );
+
+    addFilter(
+        "blocked",
+        newTrueFalseFilter(t => t.isBlocked)
     );
 
     addFilter(
@@ -94,31 +101,33 @@ export default function Board() {
 
     addFilter(
         "created",
+        newRangeFilter(t => t.createdAt.getTime(), parseDate)
+    );
+
+    addFilter(
+        "archivedAt",
+        newRangeFilter(t => t.archivedAt?.getTime(), parseDate)
+    );
+
+    addFilter(
+        "estimated",
+        newRangeFilter(t => t.estimatedTime, parseDuration)
+    );
+
+    addFilter(
+        "remaining",
         newRangeFilter(
-            t => t.createdAt.getTime(),
-            raw => {
-                const m = raw.match(
-                    /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2})(?::(\d{2})(?::(\d{2}))?)?)?)?)?$/
-                );
-                if (!m) return undefined;
-
-                const given = m
-                    .slice(1)
-                    .filter(p => p != undefined)
-                    .map(Number);
-                const [y, mo = 1, d = 1, h = 0, mi = 0, s = 0] = given;
-                const parts = [y, mo - 1, d, h, mi, s];
-
-                const toMillis = (p: number[]) =>
-                    new Date(p[0], p[1], p[2], p[3], p[4], p[5]).getTime();
-                const start = new Date(y, mo - 1, d);
-                if (start.getMonth() != mo - 1 || start.getDate() != d) return undefined;
-
-                const lo = toMillis(parts);
-                parts[given.length - 1]++;
-                return [lo, toMillis(parts) - 1];
-            }
+            t =>
+                t.estimatedTime == null
+                    ? null
+                    : t.estimatedTime - t.timeLogged.reduce((acc, e) => acc + e.time, 0),
+            parseDuration
         )
+    );
+
+    addFilter(
+        "logged",
+        newRangeFilter(t => t.timeLogged.reduce((acc, e) => acc + e.time, 0), parseDuration)
     );
 
     const viewTask = createMemo(() => (params.taskId ? Number(params.taskId) : null));

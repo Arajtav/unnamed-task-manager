@@ -132,7 +132,7 @@ function parseBound(s: string, rawParse: (raw: string) => Parsed | undefined): B
 }
 
 export function newRangeFilter<T>(
-    getValue: (item: T) => number,
+    getValue: (item: T) => number | null | undefined,
     parse: (raw: string) => Parsed | undefined = s => {
         const n = Number(s);
         return Number.isNaN(n) ? undefined : n;
@@ -143,6 +143,61 @@ export function newRangeFilter<T>(
         if (!bounds.length) return true;
 
         const n = getValue(item);
+        if (n == null) return negative;
+
         return negative ? !bounds.some(b => b(n)) : bounds.every(b => b(n));
     };
+}
+
+const UNITS = [
+    ["h", 3600],
+    ["m", 60],
+    ["s", 1],
+] as const;
+
+export function parseDuration(raw: string): number | undefined {
+    let rest = raw.toLowerCase();
+    let next = 0;
+    let total = 0;
+
+    while (rest) {
+        const m = rest.match(/^(\d+)([hms])?/);
+        if (!m) return undefined;
+        rest = rest.slice(m[0].length);
+
+        let i = next;
+        if (m[2]) {
+            i = UNITS.findIndex(([u]) => u == m[2]);
+        } else if (rest) {
+            return undefined;
+        }
+
+        if (i < next || i >= UNITS.length) return undefined;
+        total += Number(m[1]) * UNITS[i][1];
+        next = i + 1;
+    }
+
+    return next == 0 ? undefined : total;
+}
+
+const DATE_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2})(?::(\d{2})(?::(\d{2}))?)?)?)?)?$/;
+
+export function parseDate(raw: string): Parsed | undefined {
+    const m = raw.match(DATE_RE);
+    if (!m) return undefined;
+
+    const given = m
+        .slice(1)
+        .filter(p => p != undefined)
+        .map(Number);
+    const [y, mo = 1, d = 1, h = 0, mi = 0, s = 0] = given;
+    const parts = [y, mo - 1, d, h, mi, s];
+
+    const toMillis = (p: number[]) => new Date(p[0], p[1], p[2], p[3], p[4], p[5]).getTime();
+    const start = new Date(y, mo - 1, d);
+    if (start.getMonth() != mo - 1 || start.getDate() != d) return undefined;
+
+    const lo = toMillis(parts);
+    parts[given.length - 1]++;
+    return [lo, toMillis(parts) - 1];
 }
