@@ -16,10 +16,12 @@ import { CircleXIcon } from "lucide-solid";
 import TaskForm from "../components/TaskForm";
 import {
     newMultiValueFilter,
+    newRangeFilter,
     newSearch,
     newSingleValueFilter,
     newTrueFalseFilter,
 } from "../search";
+import { t } from "../i18n";
 
 function matchesUser(a: UserFromEmail, assignee: string) {
     if (a.email.includes(assignee)) return true;
@@ -70,6 +72,23 @@ export default function Board() {
         newMultiValueFilter(
             t => t.labels,
             (l, v) => l == v
+        )
+    );
+
+    addFilter(
+        "priority",
+        newRangeFilter(
+            task => task.priority,
+            raw => {
+                const PRIORITIES = [3, 2, 1, 0, -1, -2, -3] as const;
+                const named = PRIORITIES.find(
+                    n => t("priority", n).toLowerCase() == raw.toLowerCase()
+                );
+                if (named !== undefined) return named;
+
+                const n = Number(raw);
+                return Number.isNaN(n) ? undefined : n;
+            }
         )
     );
 

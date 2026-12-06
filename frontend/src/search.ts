@@ -89,3 +89,52 @@ export function newMultiValueFilter<T, E>(
         return negative ? !values.some(has) : values.every(has);
     };
 }
+
+type Bound = (n: number) => boolean;
+
+function parseBound(s: string, rawParse: (raw: string) => number | undefined): Bound | undefined {
+    const parse = (raw: string) => (raw.trim() ? rawParse(raw) : undefined);
+    const cmp = s.match(/^([<>]=?)(.+)$/);
+    if (cmp) {
+        const v = parse(cmp[2]);
+        if (v == undefined) return undefined;
+        switch (cmp[1]) {
+            case ">":
+                return n => n > v;
+            case ">=":
+                return n => n >= v;
+            case "<":
+                return n => n < v;
+            default:
+                return n => n <= v;
+        }
+    }
+
+    const range = s.match(/^(.*?)\.\.(=?)(.*)$/);
+    if (range) {
+        const [_, lo, inclusive, hi] = range;
+        const min = lo ? parse(lo) : -Infinity;
+        const max = hi ? parse(hi) : Infinity;
+        if (min == undefined || max == undefined) return undefined;
+        return n => n >= min && (inclusive ? n <= max : n < max);
+    }
+
+    const v = parse(s);
+    return v == undefined ? undefined : n => n == v;
+}
+
+export function newRangeFilter<T>(
+    getValue: (item: T) => number,
+    parse: (raw: string) => number | undefined = s => {
+        const n = Number(s);
+        return Number.isNaN(n) ? undefined : n;
+    }
+): Filter<T> {
+    return (negative, values, item) => {
+        const bounds = values.map(v => parseBound(v, parse)).filter(b => b !== undefined);
+        if (!bounds.length) return true;
+
+        const n = getValue(item);
+        return negative ? !bounds.some(b => b(n)) : bounds.every(b => b(n));
+    };
+}
