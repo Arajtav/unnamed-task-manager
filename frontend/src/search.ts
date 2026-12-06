@@ -1,5 +1,7 @@
+import { addDays, format } from "date-fns";
 import SearchString from "search-string";
 import { Accessor, createMemo, createSignal } from "solid-js";
+import { Temporal } from "temporal-polyfill/full";
 
 export type Filter<T> = (negative: boolean, values: string[], item: T) => boolean;
 
@@ -149,7 +151,7 @@ export function newRangeFilter<T>(
     };
 }
 
-const UNITS = [
+const TIME_UNITS = [
     ["h", 3600],
     ["m", 60],
     ["s", 1],
@@ -167,13 +169,13 @@ export function parseDuration(raw: string): number | undefined {
 
         let i = next;
         if (m[2]) {
-            i = UNITS.findIndex(([u]) => u == m[2]);
+            i = TIME_UNITS.findIndex(([u]) => u == m[2]);
         } else if (rest) {
             return undefined;
         }
 
-        if (i < next || i >= UNITS.length) return undefined;
-        total += Number(m[1]) * UNITS[i][1];
+        if (i < next || i >= TIME_UNITS.length) return undefined;
+        total += Number(m[1]) * TIME_UNITS[i][1];
         next = i + 1;
     }
 
@@ -182,7 +184,22 @@ export function parseDuration(raw: string): number | undefined {
 
 const DATE_RE = /^(\d{4})(?:-(\d{2})(?:-(\d{2})(?:[T ](\d{2})(?::(\d{2})(?::(\d{2}))?)?)?)?)?$/;
 
+const RELATIVE_DAYS: Record<string, number> = {
+    yesterday: -1,
+    today: 0,
+    tomorrow: 1,
+};
+
+const DATE_UNITS = ["years", "months", "days", "hours", "minutes", "seconds"] as const;
+
 export function parseDate(raw: string): Parsed | undefined {
+    raw = raw.trim();
+
+    const offset = RELATIVE_DAYS[raw.toLowerCase()];
+    if (offset != undefined) {
+        raw = format(addDays(new Date(), offset), "yyyy-MM-dd");
+    }
+
     const m = raw.match(DATE_RE);
     if (!m) return undefined;
 
@@ -190,14 +207,17 @@ export function parseDate(raw: string): Parsed | undefined {
         .slice(1)
         .filter(p => p != undefined)
         .map(Number);
-    const [y, mo = 1, d = 1, h = 0, mi = 0, s = 0] = given;
-    const parts = [y, mo - 1, d, h, mi, s];
+    const [year, month = 1, day = 1, hour = 0, minute = 0, second = 0] = given;
 
-    const toMillis = (p: number[]) => new Date(p[0], p[1], p[2], p[3], p[4], p[5]).getTime();
-    const start = new Date(y, mo - 1, d);
-    if (start.getMonth() != mo - 1 || start.getDate() != d) return undefined;
+    try {
+        const start = Temporal.PlainDateTime.from(
+            { year, month, day, hour, minute, second },
+            { overflow: "reject" }
+        ).toZonedDateTime(Temporal.Now.timeZoneId());
 
-    const lo = toMillis(parts);
-    parts[given.length - 1]++;
-    return [lo, toMillis(parts) - 1];
+        const next = start.add({ [DATE_UNITS[given.length - 1]]: 1 });
+        return [start.epochMilliseconds, next.epochMilliseconds - 1];
+    } catch {
+        return undefined;
+    }
 }

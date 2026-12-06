@@ -100,7 +100,7 @@ export default function Board() {
     );
 
     addFilter(
-        "created",
+        "createdAt",
         newRangeFilter(t => t.createdAt.getTime(), parseDate)
     );
 
