@@ -90,42 +90,50 @@ export function newMultiValueFilter<T, E>(
     };
 }
 
+export type Span = [lo: number, hi: number];
+type Parsed = number | Span;
 type Bound = (n: number) => boolean;
 
-function parseBound(s: string, rawParse: (raw: string) => number | undefined): Bound | undefined {
-    const parse = (raw: string) => (raw.trim() ? rawParse(raw) : undefined);
+function parseBound(s: string, rawParse: (raw: string) => Parsed | undefined): Bound | undefined {
+    const parse = (raw: string) => {
+        if (!raw.trim()) return undefined;
+        const p = rawParse(raw);
+        return p == undefined ? undefined : typeof p == "number" ? [p, p] : p;
+    };
+
     const cmp = s.match(/^([<>]=?)(.+)$/);
     if (cmp) {
         const v = parse(cmp[2]);
-        if (v == undefined) return undefined;
+        if (!v) return undefined;
+        const [lo, hi] = v;
         switch (cmp[1]) {
             case ">":
-                return n => n > v;
+                return n => n > hi;
             case ">=":
-                return n => n >= v;
+                return n => n >= lo;
             case "<":
-                return n => n < v;
+                return n => n < lo;
             default:
-                return n => n <= v;
+                return n => n <= hi;
         }
     }
 
     const range = s.match(/^(.*?)\.\.(=?)(.*)$/);
     if (range) {
         const [_, lo, inclusive, hi] = range;
-        const min = lo ? parse(lo) : -Infinity;
-        const max = hi ? parse(hi) : Infinity;
-        if (min == undefined || max == undefined) return undefined;
-        return n => n >= min && (inclusive ? n <= max : n < max);
+        const min = lo ? parse(lo) : [-Infinity, -Infinity];
+        const max = hi ? parse(hi) : [Infinity, Infinity];
+        if (!min || !max) return undefined;
+        return n => n >= min[0] && (inclusive ? n <= max[1] : n < max[0]);
     }
 
-    const v = parse(s);
-    return v == undefined ? undefined : n => n == v;
+    const span = parse(s);
+    return span && (n => n >= span[0] && n <= span[1]);
 }
 
 export function newRangeFilter<T>(
     getValue: (item: T) => number,
-    parse: (raw: string) => number | undefined = s => {
+    parse: (raw: string) => Parsed | undefined = s => {
         const n = Number(s);
         return Number.isNaN(n) ? undefined : n;
     }
