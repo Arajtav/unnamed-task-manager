@@ -61,3 +61,31 @@ export function newSearch<T>(
 
     return { addFilter, removeFilter, clearFilters, results };
 }
+
+const BOOLS = new Map([
+    ["yes", true],
+    ["true", true],
+    ["no", false],
+    ["false", false],
+]);
+
+export function newTrueFalseFilter<T>(predicate: (item: T) => boolean): Filter<T> {
+    return (negative, values, item) => {
+        const wanted = BOOLS.get(values[values.length - 1].toLowerCase());
+        return wanted === undefined || (predicate(item) === wanted) != negative;
+    };
+}
+
+export function newSingleValueFilter<T>(matches: (item: T, value: string) => boolean): Filter<T> {
+    return (negative, values, item) => values.some(v => matches(item, v)) != negative;
+}
+
+export function newMultiValueFilter<T, E>(
+    getElements: (item: T) => E[],
+    matches: (element: E, value: string) => boolean
+): Filter<T> {
+    return (negative, values, item) => {
+        const has = (v: string) => getElements(item).some(e => matches(e, v));
+        return negative ? !values.some(has) : values.every(has);
+    };
+}

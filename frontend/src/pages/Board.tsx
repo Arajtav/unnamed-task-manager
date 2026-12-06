@@ -14,10 +14,17 @@ import { useTimeTracking } from "../contexts/clientAppDataContext";
 import { PreviewTaskRaw, processPreviewTask, UserFromEmail } from "../gqlTypes";
 import { CircleXIcon } from "lucide-solid";
 import TaskForm from "../components/TaskForm";
-import { newSearch } from "../search";
+import {
+    newMultiValueFilter,
+    newSearch,
+    newSingleValueFilter,
+    newTrueFalseFilter,
+} from "../search";
 
 function matchesUser(a: UserFromEmail, assignee: string) {
-    return a.email.includes(assignee) || a.user?.handle?.includes(assignee);
+    if (a.email.includes(assignee)) return true;
+    if (a.user?.handle?.includes(assignee)) return true;
+    return false;
 }
 
 export default function Board() {
@@ -38,31 +45,32 @@ export default function Board() {
                 .map(result => result.item)
     );
 
-    addFilter("archived", (negative, values, t) => {
-        const val = values[values.length - 1].toLowerCase() === "true";
-        return (val === (t.archivedAt != null)) != negative;
-    });
-
-    addFilter("tracking", (negative, values, t) => {
-        const val = values[values.length - 1].toLowerCase() === "true";
-        return (val === isTracking(t.id)) != negative;
-    });
-
-    addFilter("author", (negative, values, t) => {
-        const hit = values.some(v => matchesUser(t.author, v));
-        return negative ? !hit : hit;
-    });
-
-    addFilter("assignee", (negative, values, t) =>
-        negative
-            ? !values.some(v => t.assignees.some(a => matchesUser(a, v)))
-            : values.every(v => t.assignees.some(a => matchesUser(a, v)))
+    addFilter(
+        "archived",
+        newTrueFalseFilter(t => t.archivedAt != null)
     );
 
-    addFilter("label", (negative, values, t) =>
-        negative
-            ? !values.some(v => t.labels.some(l => l == v))
-            : values.every(v => t.labels.some(l => l == v))
+    addFilter(
+        "tracking",
+        newTrueFalseFilter(t => isTracking(t.id))
+    );
+
+    addFilter(
+        "author",
+        newSingleValueFilter((t, v) => matchesUser(t.author, v))
+    );
+
+    addFilter(
+        "assignee",
+        newMultiValueFilter(t => t.assignees, matchesUser)
+    );
+
+    addFilter(
+        "label",
+        newMultiValueFilter(
+            t => t.labels,
+            (l, v) => l == v
+        )
     );
 
     const viewTask = createMemo(() => (params.taskId ? Number(params.taskId) : null));
