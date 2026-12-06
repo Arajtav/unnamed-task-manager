@@ -3,7 +3,7 @@
 import { UserRoundIcon } from "lucide-solid";
 import { Show } from "solid-js";
 import { userColor } from "../format";
-import { UserFromEmail } from "../gqlTypes";
+import type { UserFromEmail } from "../gqlTypes";
 import { textColor } from "../../colors";
 
 export type AvatarSize = "xs" | "sm" | "md" | "lg" | "xl";

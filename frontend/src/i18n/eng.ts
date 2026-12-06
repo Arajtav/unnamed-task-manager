@@ -1,4 +1,4 @@
-import { priorityLabel, type Invite } from "../gqlTypes";
+import { Priority, type Invite } from "../gqlTypes";
 
 export const dict: RawDictionary = {
     title: "Task Manager",
@@ -126,10 +126,17 @@ export const dict: RawDictionary = {
         },
     },
     task: {
+        progressName: "Progress",
+        progress: (progress: number) => `${Math.round(progress * 100)}%`,
+        timeProgress: (logged: number, estimated: number | null) =>
+            estimated
+                ? `${formatDuration(logged)} / ${formatDuration(estimated)}`
+                : formatDuration(logged),
         timeLogged: (seconds: number) => `Time logged: ${formatDuration(seconds)}`,
+        assignedTo: "Assigned to",
+        dueTo: "Due to",
         archived: "Archived",
         created: "Created",
-        priority: (priority: number) => `Priority: ${priorityLabel(priority)}`,
         assignee: "Assignee",
         author: "Author",
     },
@@ -149,7 +156,6 @@ export const dict: RawDictionary = {
         noOne: "No one",
         status: "Status",
         priorityLabel: "Priority",
-        priority: (priority: number) => priorityLabel(priority),
         estimatedTimeLabel: "Estimated time",
         estimatedTime: (seconds: number) => formatDuration(seconds),
         created: "Created",
@@ -206,6 +212,17 @@ export const dict: RawDictionary = {
         submitNew: "Add entry",
         stopTracking: "Stop tracking",
         startTracking: "Start tracking",
+    },
+    priority: (priority: Priority) => {
+        return {
+            3: "Critical",
+            2: "Higher",
+            1: "High",
+            0: "Normal",
+            [-1]: "Low",
+            [-2]: "Lower",
+            [-3]: "Lowest",
+        }[priority];
     },
 };
 

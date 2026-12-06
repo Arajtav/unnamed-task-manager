@@ -10,6 +10,7 @@ import { SetStoreFunction } from "solid-js/store";
 import DateTime from "./DateTime";
 import { CompleteTask, MinimalTaskRaw, processMinimalTask, TimeTrackingEntry } from "../gqlTypes";
 import { t } from "../i18n";
+import Priority from "../newComponents/Priority";
 
 export default function TaskDetails(props: {
     task: CompleteTask;
@@ -166,7 +167,9 @@ export default function TaskDetails(props: {
                     <div class="text-sm font-semibold text-base-content/70">
                         {t("taskDetails.priorityLabel")}
                     </div>
-                    <div class="mt-1"> {t("taskDetails.priority", props.task.priority)}</div>
+                    <div class="mt-2">
+                        <Priority priority={props.task.priority} />
+                    </div>
                 </div>
 
                 <Show when={props.task.estimatedTime}>

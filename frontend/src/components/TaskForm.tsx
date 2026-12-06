@@ -8,7 +8,7 @@ import { useAlert } from "../contexts/alertContext";
 import Badge from "../newComponents/Badge";
 import BadgeButton from "../newComponents/BadgeButton";
 import { CircleXIcon, PlusIcon } from "lucide-solid";
-import { PreviewTaskRaw, PRIORITIES, processPreviewTask } from "../gqlTypes";
+import { PreviewTaskRaw, Priority, processPreviewTask } from "../gqlTypes";
 import { t } from "../i18n";
 
 export default function TaskForm(props: {
@@ -24,7 +24,7 @@ export default function TaskForm(props: {
     const [description, setDescription] = createSignal("");
     const [author, setAuthor] = createSignal(appData.me.emails[0] ?? "");
     const [labels, setLabels] = createSignal(new Set<string>());
-    const [priority, setPriority] = createSignal(0);
+    const [priority, setPriority] = createSignal<Priority>(0);
     const [status, setStatus] = createSignal(untrack(() => props.status));
 
     function addLabel() {
@@ -102,6 +102,7 @@ export default function TaskForm(props: {
                         isBlocked
                         labels
                         priority
+                        estimatedTime
                     }
                 }
             `,
@@ -198,12 +199,14 @@ export default function TaskForm(props: {
                             <select
                                 class="select w-full"
                                 value={priority()}
-                                onChange={e => setPriority(Number(e.currentTarget.value))}
+                                onChange={e =>
+                                    setPriority(Number(e.currentTarget.value) as Priority)
+                                }
                             >
-                                <For each={PRIORITIES}>
+                                <For each={[3, 2, 1, 0, -1, -2, -3] satisfies Priority[]}>
                                     {p => (
-                                        <option value={p.value} selected={p.value == priority()}>
-                                            {p.label}
+                                        <option value={p} selected={p == priority()}>
+                                            {t("priority", p)}
                                         </option>
                                     )}
                                 </For>

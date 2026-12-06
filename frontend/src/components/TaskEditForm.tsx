@@ -13,7 +13,7 @@ import {
     BaseUser,
     CompleteTask,
     CompleteTaskRaw,
-    PRIORITIES,
+    Priority,
     processCompleteTask,
 } from "../gqlTypes";
 import { parseOneAddress } from "email-addresses";
@@ -369,12 +369,12 @@ export default function TaskEditForm(props: {
                         <select
                             class="select w-full"
                             value={priority()}
-                            onChange={e => setPriority(Number(e.currentTarget.value))}
+                            onChange={e => setPriority(Number(e.currentTarget.value) as Priority)}
                         >
-                            <For each={PRIORITIES}>
+                            <For each={[3, 2, 1, 0, -1, -2, -3] satisfies Priority[]}>
                                 {p => (
-                                    <option value={p.value} selected={p.value === priority()}>
-                                        {p.label}
+                                    <option value={p} selected={p === priority()}>
+                                        {t("priority", p)}
                                     </option>
                                 )}
                             </For>

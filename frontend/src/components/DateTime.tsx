@@ -2,11 +2,7 @@
 
 import { format, subWeeks, isBefore } from "date-fns";
 
-export default function DateTime(props: {
-    datetime: Date;
-    imprecise?: boolean;
-    seconds?: boolean;
-}) {
+function DateTime(props: { datetime: Date; imprecise?: boolean; seconds?: boolean }) {
     const old = () => isBefore(props.datetime, subWeeks(new Date(), 2));
     const fullValue = () =>
         format(
@@ -21,3 +17,5 @@ export default function DateTime(props: {
         </div>
     );
 }
+
+export default DateTime;

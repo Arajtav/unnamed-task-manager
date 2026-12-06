@@ -1,6 +1,6 @@
-import { JSX } from "solid-js";
+import type { JSX } from "solid-js";
 
-export default function Badge(props: {
+function Badge(props: {
     text: string;
     class?: string;
     style?: string | JSX.CSSProperties;
@@ -26,3 +26,5 @@ style={{
     color: `oklch(from ${props.status.color} calc((0.88 + (0.1 * l)) - (clamp(0, (l - 0.58) * 1000, 1) * 0.76)) c h)`,
 }}
 */
+
+export default Badge;

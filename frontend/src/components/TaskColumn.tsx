@@ -1,9 +1,11 @@
 import { For, Setter } from "solid-js";
-import Task from "./Task";
 import Badge from "../newComponents/Badge";
 import { PlusIcon } from "lucide-solid";
 import { textColor } from "../../colors";
 import { PreviewTask, TaskStatus } from "../gqlTypes";
+import Task from "../newComponents/Task";
+import { useBoardNav } from "../contexts/boardNavContext";
+import { useTimeTracking } from "../contexts/clientAppDataContext";
 
 export default function TaskColumn(props: {
     status: TaskStatus;
@@ -12,6 +14,9 @@ export default function TaskColumn(props: {
     createTask: (status: string) => void;
     onMoveTask: (id: number, status: string) => void;
 }) {
+    const [_, setBoardNav] = useBoardNav();
+    const timeTracking = useTimeTracking();
+
     const handleDragOver = (e: DragEvent) => {
         e.preventDefault();
         e.dataTransfer!.dropEffect = "move";
@@ -50,7 +55,7 @@ export default function TaskColumn(props: {
                 </div>
             </div>
 
-            <ul class="list">
+            <div class="flex flex-col gap-4">
                 <For
                     each={props.tasks.toSorted((a, b) => {
                         // Archived below.
@@ -73,8 +78,7 @@ export default function TaskColumn(props: {
                     })}
                 >
                     {task => (
-                        <li
-                            class={`list-row flex flex-col my-1 ${task.isBlocked && !task.archivedAt ? "bg-warning/20" : "bg-base-300"}`}
+                        <div
                             draggable={!task.archivedAt}
                             onDragStart={e => {
                                 e.dataTransfer?.setData("text/plain", task.id.toString());
@@ -85,11 +89,30 @@ export default function TaskColumn(props: {
                             }}
                             onClick={() => props.setViewTask(task.id)}
                         >
-                            <Task task={task} />
-                        </li>
+                            <Task
+                                {...task}
+                                onLabelClick={label =>
+                                    setBoardNav("search", search => `${search} label:${label}`)
+                                }
+                                description=""
+                                onAssigneeClick={assignee =>
+                                    setBoardNav(
+                                        "search",
+                                        search => `${search} assignee:${assignee}`
+                                    )
+                                }
+                                deadline={null}
+                                timeLogged={task.timeLogged.reduce((acc, e) => acc + e.time, 0)}
+                                onAuthorClick={author =>
+                                    setBoardNav("search", search => `${search} author:${author}`)
+                                }
+                                isArchived={task.archivedAt != null}
+                                isTracked={timeTracking.isTracking(task.id)}
+                            />
+                        </div>
                     )}
                 </For>
-            </ul>
+            </div>
         </div>
     );
 }

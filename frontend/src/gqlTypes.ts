@@ -22,7 +22,8 @@ export type PreviewTask = {
     // TODO: this goes stale, but I'd have to refetch all the tasks every time a block is added or removed otherwise. Requires a deeper refactor.
     isBlocked: boolean;
     labels: string[];
-    priority: number;
+    priority: Priority;
+    estimatedTime: number | null;
 };
 
 export type PreviewTaskRaw = Replace<
@@ -49,7 +50,7 @@ export type Access = {
 export type TaskStatus = {
     name: string;
     color: string;
-    priority: number;
+    priority: Priority;
 };
 
 export type BaseBoard = {
@@ -101,7 +102,7 @@ export type CompleteTask = {
     timeLogged: TimeLogged[];
     blockedBy: MinimalTask[];
     labels: string[];
-    priority: number;
+    priority: Priority;
     estimatedTime: number | null;
 };
 
@@ -172,20 +173,7 @@ export type Me = UserWithEmails & {
     invite: string | null;
 };
 
-// TODO: i18n
-export const PRIORITIES = [
-    { value: 3, label: "Critical" },
-    { value: 2, label: "Higher" },
-    { value: 1, label: "High" },
-    { value: 0, label: "Default" },
-    { value: -1, label: "Low" },
-    { value: -2, label: "Lower" },
-    { value: -3, label: "Lowest" },
-] as const;
-
-export function priorityLabel(value: number) {
-    return PRIORITIES.find(p => p.value == value)?.label ?? String(value);
-}
+export type Priority = 3 | 2 | 1 | 0 | -1 | -2 | -3;
 
 export type TimeResolution = "DAY" | "WEEK" | "MONTH";
 

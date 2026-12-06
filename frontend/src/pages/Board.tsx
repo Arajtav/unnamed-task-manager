@@ -203,6 +203,7 @@ export default function Board() {
                         isBlocked
                         labels
                         priority
+                        estimatedTime
                     }
                 }
             `,

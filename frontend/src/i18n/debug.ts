@@ -1,4 +1,4 @@
-import { priorityLabel, type Invite } from "../gqlTypes";
+import { Priority, type Invite } from "../gqlTypes";
 
 export const dict = {
     title: "TITLE",
@@ -131,10 +131,15 @@ export const dict = {
         },
     },
     task: {
+        progressName: "PROGRESS",
+        progress: (progress: number) => `PROGRESS ${progress}`,
+        timeProgress: (logged: number, estimated: number | null) =>
+            `TIME PROGRESS ${logged} / ${estimated}`,
         timeLogged: (seconds: number) => `TIME LOGGED ${formatDuration(seconds)}`,
+        assignedTo: "ASSIGNED TO",
+        dueTo: "DUE TO",
         archived: "ARCHIVED",
         created: "CREATED",
-        priority: (priority: number) => `PRIORITY ${priorityLabel(priority)}`,
         assignee: "ASSIGNEE",
         author: "AUTHOR",
     },
@@ -153,7 +158,6 @@ export const dict = {
         noOne: "NO ONE",
         status: "STATUS",
         priorityLabel: "PRIORITY",
-        priority: (priority: number) => priorityLabel(priority),
         estimatedTimeLabel: "ESTIMATED TIME",
         estimatedTime: (seconds: number) => formatDuration(seconds),
         created: "CREATED",
@@ -211,6 +215,7 @@ export const dict = {
         stopTracking: "STOP TRACKING",
         startTracking: "START TRACKING",
     },
+    priority: (priority: Priority) => `PRIORITY ${priority}`,
 };
 
 export type RawDictionary = typeof dict;

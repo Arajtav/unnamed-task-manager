@@ -74,6 +74,7 @@ export default function BoardLayout(props: RouteSectionProps) {
                             isBlocked
                             labels
                             priority
+                            estimatedTime
                         }
                         access {
                             user {
