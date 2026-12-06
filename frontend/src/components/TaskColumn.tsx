@@ -34,12 +34,12 @@ export default function TaskColumn(props: {
 
     return (
         <div
-            class="flex flex-col flex-1 min-w-80 rounded-xl p-2 bg-base-200"
+            class="flex flex-col flex-1 min-w-80 p-2 pt-0"
             onDragOver={handleDragOver}
             onDrop={handleDrop}
         >
-            <div class="w-full flex flex-row gap-2">
-                <div class="flex flex-1 flex-row gap-2 my-4">
+            <div class="w-full flex flex-row items-center sticky top-0 z-10 bg-base-100 py-2">
+                <div class="flex flex-1 flex-row items-center gap-2">
                     <Badge
                         text={props.tasks.length.toString()}
                         class="proportional-num border-0!"

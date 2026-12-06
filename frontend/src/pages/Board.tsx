@@ -248,7 +248,7 @@ export default function Board() {
     return (
         <div class="w-full min-h-full flex">
             <Title>{title()}</Title>
-            <div class="flex flex-row flex-1 gap-4 p-4">
+            <div class="flex flex-row flex-1">
                 <For each={board.taskStatus}>
                     {status => (
                         <TaskColumn

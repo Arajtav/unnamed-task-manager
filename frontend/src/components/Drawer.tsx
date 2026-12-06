@@ -36,7 +36,7 @@ export default function Drawer() {
                 </label>
             </div>
 
-            <div class="drawer-side">
+            <div class="drawer-side z-20">
                 <label for="board-drawer" aria-label="close sidebar" class="drawer-overlay" />
                 <ul class="menu bg-base-200 min-h-full w-80 p-4 justify-between">
                     <div>
