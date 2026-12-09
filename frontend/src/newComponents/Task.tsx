@@ -24,6 +24,7 @@ export type TaskProps = {
     deadline: Date | null;
 
     timeLogged: number;
+    timeCurrentlyTracked: number | null;
     estimatedTime: number | null;
 
     isBlocked: boolean;
@@ -39,14 +40,31 @@ export const colorClasses: Record<TaskType, string> = {
     archived: "bg-base-200 border-base-300 text-base-content opacity-65",
 };
 
-const TIME_COLORS = {
-    wayovertime: "#e11932",
-    overtime: "#e3830e",
-    close: "#e1ce19",
-    normal: "#19c6e1",
-};
+function clamp(v: number) {
+    return Math.min(1.0, Math.max(0.0, v));
+}
 
 function Task(props: TaskProps) {
+    const allTheTime = () => props.timeLogged + (props.timeCurrentlyTracked ?? 0);
+    const hasTrackedTime = () => (props.timeCurrentlyTracked ?? 0) > 0;
+    const barColor = () => {
+        const r = props.estimatedTime ? allTheTime() / props.estimatedTime : 0;
+        // A lot over time
+        if (r > 1.5) {
+            return "#e11932";
+        }
+        // Over time
+        if (r > 1.0) {
+            return "#e3830e";
+        }
+        // Close
+        if (r > 0.9) {
+            return "#e1ce19";
+        }
+        // Normal
+        return "#19c6e1";
+    };
+
     return (
         <div
             class={`max-w-full w-full h-min flex flex-col p-4 gap-4 rounded-2xl border drop-shadow-sm ${colorClasses[props.isArchived ? "archived" : props.isBlocked ? "blocked" : "normal"]}`}
@@ -108,41 +126,39 @@ function Task(props: TaskProps) {
                         </div>
                     </div>
                 </Show>
-                <Show when={props.timeLogged > 0 || props.estimatedTime}>
+                <Show when={allTheTime() > 0 || props.estimatedTime}>
                     <div class="flex flex-row opacity-70">
                         <div class="flex-1 flex flex-row gap-1">
                             <ClipboardClockIcon strokeWidth={1.5} />
                             <div>{t("taskDetails.timeLoggedLabel")}</div>
                         </div>
-                        <div>{t("task.timeProgress", props.timeLogged, props.estimatedTime)}</div>
+                        <div>{t("task.timeProgress", allTheTime(), props.estimatedTime)}</div>
                     </div>
                     <Show when={props.estimatedTime}>
                         {estimated => (
                             <div
                                 class="flex w-full h-[1ch] bg-base-300 rounded-full overflow-hidden"
                                 role="progressbar"
-                                aria-valuenow={Math.round(
-                                    Math.min(1.0, props.timeLogged / estimated()) * 100
-                                )}
+                                aria-valuenow={Math.round(clamp(allTheTime() / estimated()) * 100)}
                                 aria-valuemin="0"
                                 aria-valuemax="100"
                             >
                                 <div
-                                    class="rounded-full overflow-hidden"
+                                    class={hasTrackedTime() ? "rounded-l-full" : "rounded-full"}
                                     style={{
-                                        "background-color":
-                                            TIME_COLORS[
-                                                props.timeLogged / estimated() < 0.9
-                                                    ? "normal"
-                                                    : props.timeLogged / estimated() > 1
-                                                      ? props.timeLogged / estimated() > 1.5
-                                                          ? "wayovertime"
-                                                          : "overtime"
-                                                      : "close"
-                                            ],
-                                        width: `${Math.round(Math.min(1.0, props.timeLogged / estimated()) * 100)}%`,
+                                        "background-color": barColor(),
+                                        width: `${clamp(props.timeLogged / estimated()) * 100}%`,
                                     }}
                                 />
+                                <Show when={hasTrackedTime()}>
+                                    <div
+                                        class="opacity-50 rounded-r-full"
+                                        style={{
+                                            "background-color": barColor(),
+                                            width: `${Math.max(0, Math.min(1 - clamp(props.timeLogged / estimated()), (props.timeCurrentlyTracked ?? 0) / estimated())) * 100}%`,
+                                        }}
+                                    />
+                                </Show>
                             </div>
                         )}
                     </Show>

@@ -6,6 +6,7 @@ import { PreviewTask, TaskStatus } from "../gqlTypes";
 import Task from "../newComponents/Task";
 import { useBoardNav } from "../contexts/boardNavContext";
 import { useTimeTracking } from "../contexts/clientAppDataContext";
+import { useGlobalNow } from "../tick";
 
 export default function TaskColumn(props: {
     status: TaskStatus;
@@ -16,6 +17,8 @@ export default function TaskColumn(props: {
 }) {
     const [_, setBoardNav] = useBoardNav();
     const timeTracking = useTimeTracking();
+
+    const now = useGlobalNow();
 
     const handleDragOver = (e: DragEvent) => {
         e.preventDefault();
@@ -101,6 +104,7 @@ export default function TaskColumn(props: {
                                         search => `${search} assignee:${assignee}`
                                     )
                                 }
+                                timeCurrentlyTracked={timeTracking.trackedTime(task.id, now)}
                                 deadline={null}
                                 timeLogged={task.timeLogged.reduce((acc, e) => acc + e.time, 0)}
                                 onAuthorClick={author =>

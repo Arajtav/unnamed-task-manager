@@ -60,6 +60,9 @@ const meta = {
         timeLogged: {
             control: "number",
         },
+        timeCurrentlyTracked: {
+            control: "number",
+        },
         estimatedTime: {
             control: "number",
         },
@@ -84,6 +87,7 @@ const meta = {
         deadline: fromNow(3 * DAY),
 
         timeLogged: 1 * HOUR,
+        timeCurrentlyTracked: 15 * MINUTE,
         estimatedTime: 4 * HOUR,
 
         isBlocked: false,

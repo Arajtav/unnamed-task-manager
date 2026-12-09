@@ -54,16 +54,17 @@ export function useTimeTracking() {
     const user = useUserAppData();
 
     const key = (taskId: number) => `${TT_PREFIX}${taskId}`;
+    const startedAt = (taskId: number) => {
+        const value = user.get<string>(key(taskId));
+        return value === undefined ? undefined : new Date(value);
+    };
 
     return {
         start: (taskId: number) => {
             user.set(key(taskId), new Date().toISOString());
         },
         clear: (taskId: number) => user.remove(key(taskId)),
-        startedAt: (taskId: number) => {
-            const value = user.get<string>(key(taskId));
-            return value === undefined ? undefined : new Date(value);
-        },
+        startedAt,
         isTracking: (taskId: number) => user.get<string>(key(taskId)) !== undefined,
         trackedTaskIds: () => user.keys(TT_PREFIX).map(k => Number(k.slice(TT_PREFIX.length))),
         tracked: () =>
@@ -71,5 +72,10 @@ export function useTimeTracking() {
                 taskId: Number(k.slice(TT_PREFIX.length)),
                 startedAt: new Date(user.get<string>(k)!),
             })),
+        trackedTime: (taskId: number, now: () => number = Date.now): number | null => {
+            const start = startedAt(taskId)?.getTime();
+            if (!start || Number.isNaN(start)) return null;
+            return Math.max(0, Math.floor((now() - start) / 1000));
+        },
     };
 }
