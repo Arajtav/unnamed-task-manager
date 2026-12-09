@@ -4,7 +4,7 @@ use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, IntoActiveModel, ModelTrait,
-    QueryFilter, SqlErr, Statement, TransactionTrait,
+    QueryFilter, QueryOrder, SqlErr, Statement, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use tracing::instrument;
@@ -151,6 +151,36 @@ async fn insert_emails(
     }
 
     Err(db_err(err))
+}
+
+async fn insert_revision(
+    db: &impl ConnectionTrait,
+    task_id: i32,
+    user_id: Uuid,
+    description: String,
+) -> Result<()> {
+    models::revision::ActiveModel {
+        id: Set(Uuid::new_v4()),
+        task_id: Set(task_id),
+        user_id: Set(Some(user_id)),
+        description: Set(description),
+        updated_at: Set(Utc::now()),
+    }
+    .insert(db)
+    .await
+    .map_err(db_err)?;
+
+    Ok(())
+}
+
+async fn latest_description(db: &impl ConnectionTrait, task_id: i32) -> Result<Option<String>> {
+    Ok(models::revision::Entity::find()
+        .filter(models::revision::Column::TaskId.eq(task_id))
+        .order_by_desc(models::revision::Column::UpdatedAt)
+        .one(db)
+        .await
+        .map_err(db_err)?
+        .map(|r| r.description))
 }
 
 #[derive(InputObject)]
@@ -433,7 +463,6 @@ impl MutationRoot {
         let task = models::task::ActiveModel {
             board_id: Set(board_id),
             title: Set(title),
-            description: description.map_or(NotSet, Set),
             author: Set(author),
             status: Set(status),
             priority: Set(priority),
@@ -455,6 +484,10 @@ impl MutationRoot {
 
         insert_labels(&tx, task.id, labels).await?;
         insert_assignees(&tx, task.id, normalize_assignees(assignees)).await?;
+
+        if let Some(description) = description.filter(|d| !d.is_empty()) {
+            insert_revision(&tx, task.id, user.id, description).await?;
+        }
 
         tx.commit().await.map_err(db_err)?;
 
@@ -515,8 +548,10 @@ impl MutationRoot {
             task.title = Set(title);
         }
 
-        if let Some(description) = input.description {
-            task.description = Set(description);
+        if let Some(description) = input.description
+            && latest_description(&tx, id).await?.as_deref().unwrap_or("") != description
+        {
+            insert_revision(&tx, id, user.id, description).await?;
         }
 
         if let Some(status) = input.status {

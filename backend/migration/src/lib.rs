@@ -21,6 +21,7 @@ mod m20261021_170400_add_task_priority;
 mod m20261022_162645_multiple_assignees;
 mod m20261029_195032_add_task_time_estimate;
 mod m20261122_141602_add_board_archived_at;
+mod m20261207_214853_task_revision;
 
 pub struct Migrator;
 
@@ -47,6 +48,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261022_162645_multiple_assignees::Migration),
             Box::new(m20261029_195032_add_task_time_estimate::Migration),
             Box::new(m20261122_141602_add_board_archived_at::Migration),
+            Box::new(m20261207_214853_task_revision::Migration),
         ]
     }
 }

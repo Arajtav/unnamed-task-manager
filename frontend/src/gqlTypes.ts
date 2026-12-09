@@ -93,7 +93,7 @@ export type TimeLogged = {
 export type CompleteTask = {
     id: number;
     title: string;
-    description: string;
+    description: string | null;
     createdAt: Date;
     author: UserFromEmail;
     status: string;

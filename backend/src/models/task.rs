@@ -10,8 +10,6 @@ pub struct Model {
 
     pub title: String,
 
-    pub description: String,
-
     pub created_at: DateTime<Utc>,
     pub author: String,
 
@@ -19,6 +17,9 @@ pub struct Model {
 
     #[sea_orm(belongs_to, from = "board_id", to = "id")]
     pub board: BelongsTo<super::board::Entity>,
+
+    #[sea_orm(has_many)]
+    pub revisions: HasMany<super::revision::Entity>,
 
     pub status: String,
 

@@ -152,7 +152,7 @@ export const dict = {
     },
     taskDetails: {
         descriptionLabel: "DESCRIPTION",
-        description: (description: string) => (description ? description : "NO DESCRIPTION"),
+        description: (description: string | null) => description ?? "NO DESCRIPTION",
         author: "AUTHOR",
         assignedTo: "ASSIGNED TO",
         noOne: "NO ONE",

@@ -2,7 +2,9 @@ use std::collections::HashMap;
 
 use async_graphql::{ComplexObject, Context, Result, SimpleObject};
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, RelationTrait};
+use sea_orm::{
+    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
+};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -21,7 +23,6 @@ use crate::{
 pub struct Task {
     id: i32,
     title: String,
-    description: String,
     created_at: DateTime<Utc>,
     author: Email,
     status: String,
@@ -39,7 +40,6 @@ impl From<models::task::Model> for Task {
             board_id: task.board_id,
             id: task.id,
             title: task.title,
-            description: task.description,
             created_at: task.created_at,
             author: Email { email: task.author },
             status: task.status,
@@ -167,6 +167,19 @@ impl Task {
             .map_err(db_err)?;
 
         Ok(vec_map(assignees))
+    }
+
+    #[instrument(name = "Task.description", level = "debug", skip_all, fields(task_id = self.id))]
+    async fn description(&self, ctx: &Context<'_>) -> Result<Option<String>> {
+        let db = get_db(ctx);
+
+        Ok(models::revision::Entity::find()
+            .filter(models::revision::Column::TaskId.eq(self.id))
+            .order_by_desc(models::revision::Column::UpdatedAt)
+            .one(db)
+            .await
+            .map_err(db_err)?
+            .map(|r| r.description))
     }
 }
 
