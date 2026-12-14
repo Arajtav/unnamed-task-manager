@@ -2,9 +2,7 @@ use std::collections::HashMap;
 
 use async_graphql::{ComplexObject, Context, Result, SimpleObject};
 use chrono::{DateTime, Utc};
-use sea_orm::{
-    ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait,
-};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait};
 use tracing::instrument;
 use uuid::Uuid;
 
@@ -123,24 +121,6 @@ impl Task {
             .map_err(db_err)?;
 
         Ok(vec_map(tasks))
-    }
-
-    #[instrument(name = "Task.is_blocked", level = "debug", skip_all, fields(task_id = self.id))]
-    async fn is_blocked(&self, ctx: &Context<'_>) -> Result<bool> {
-        let db = get_db(ctx);
-
-        let count = models::task_block::Entity::find()
-            .join(
-                sea_orm::JoinType::InnerJoin,
-                models::task_block::Relation::BlockingTask.def(),
-            )
-            .filter(models::task_block::Column::Blocked.eq(self.id))
-            .filter(models::task::Column::ArchivedAt.is_null())
-            .count(db)
-            .await
-            .map_err(db_err)?;
-
-        Ok(count > 0)
     }
 
     #[instrument(name = "Task.labels", level = "debug", skip_all, fields(task_id = self.id))]

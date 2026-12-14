@@ -19,15 +19,14 @@ export type PreviewTask = {
     assignees: UserFromEmail[];
     archivedAt: Date | null;
     timeLogged: { time: number }[];
-    // TODO: this goes stale, but I'd have to refetch all the tasks every time a block is added or removed otherwise. Requires a deeper refactor.
-    isBlocked: boolean;
+    blockedBy: MinimalTask[];
     labels: string[];
     priority: Priority;
     estimatedTime: number | null;
 };
 
 export type PreviewTaskRaw = Replace<
-    Replace<PreviewTask, "archivedAt", string | null>,
+    Replace<Replace<PreviewTask, "blockedBy", MinimalTaskRaw[]>, "archivedAt", string | null>,
     "createdAt",
     string
 >;
@@ -35,6 +34,7 @@ export type PreviewTaskRaw = Replace<
 export function processPreviewTask(from: PreviewTaskRaw): PreviewTask {
     return {
         ...from,
+        blockedBy: from.blockedBy.map(t => processMinimalTask(t)),
         createdAt: new Date(from.createdAt),
         archivedAt: doIfNotNull(from.archivedAt, s => new Date(s)),
     };

@@ -99,7 +99,12 @@ export default function TaskForm(props: {
                             time
                         }
                         archivedAt
-                        isBlocked
+                        blockedBy {
+                            id
+                            title
+                            status
+                            archivedAt
+                        }
                         labels
                         priority
                         estimatedTime

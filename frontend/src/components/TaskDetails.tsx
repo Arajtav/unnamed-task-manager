@@ -22,18 +22,19 @@ export default function TaskDetails(props: {
         time: TimeTrackingEntry[];
     }>;
 }) {
-    const [board] = useBoard();
+    const [board, setBoard] = useBoard();
     const { addAlert } = useAlert();
 
     const [selectedTaskId, setSelectedTaskId] = createSignal("");
 
     async function block(by: number) {
         const result = await gqlClient.mutation<{
-            addTaskBlock: { blockedBy: MinimalTaskRaw[] };
+            addTaskBlock: { id: number; blockedBy: MinimalTaskRaw[] };
         }>(
             gql`
                 mutation AddTaskBlock($taskId: Int!, $blockedBy: Int!) {
                     addTaskBlock(taskId: $taskId, blockedBy: $blockedBy) {
+                        id
                         blockedBy {
                             id
                             title
@@ -56,22 +57,21 @@ export default function TaskDetails(props: {
             return null;
         }
 
-        const updated = result.data.addTaskBlock.blockedBy;
+        const updated = result.data.addTaskBlock;
+        const blockedBy = updated.blockedBy.map(m => processMinimalTask(m));
 
-        props.save(
-            "task",
-            "blockedBy",
-            updated.map(m => processMinimalTask(m))
-        );
+        setBoard("tasks", task => task.id == updated.id, "blockedBy", blockedBy);
+        props.save("task", "blockedBy", blockedBy);
     }
 
     async function unblock(by: number) {
         const result = await gqlClient.mutation<{
-            removeTaskBlock: { blockedBy: MinimalTaskRaw[] };
+            removeTaskBlock: { id: number; blockedBy: MinimalTaskRaw[] };
         }>(
             gql`
                 mutation RemoveTaskBlock($taskId: Int!, $blockedBy: Int!) {
                     removeTaskBlock(taskId: $taskId, blockedBy: $blockedBy) {
+                        id
                         blockedBy {
                             id
                             title
@@ -94,13 +94,11 @@ export default function TaskDetails(props: {
             return null;
         }
 
-        const updated = result.data.removeTaskBlock.blockedBy;
+        const updated = result.data.removeTaskBlock;
+        const blockedBy = updated.blockedBy.map(m => processMinimalTask(m));
 
-        props.save(
-            "task",
-            "blockedBy",
-            updated.map(m => processMinimalTask(m))
-        );
+        setBoard("tasks", task => task.id == updated.id, "blockedBy", blockedBy);
+        props.save("task", "blockedBy", blockedBy);
     }
 
     return (

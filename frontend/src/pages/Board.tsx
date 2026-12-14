@@ -61,7 +61,27 @@ export default function Board() {
 
     addFilter(
         "blocked",
-        newTrueFalseFilter(t => t.isBlocked)
+        newTrueFalseFilter(t => t.blockedBy.length > 0)
+    );
+
+    addFilter(
+        "blockedCount",
+        newRangeFilter(t => t.blockedBy.filter(t => !t.archivedAt).length)
+    );
+
+    addFilter(
+        "blockedCount",
+        newRangeFilter(t => t.blockedBy.filter(t => !t.archivedAt).length)
+    );
+
+    addFilter(
+        "blockedBy",
+        newSingleValueFilter((t, v) =>
+            t.blockedBy
+                .filter(t => !t.archivedAt)
+                .map(t => String(t.id))
+                .includes(v)
+        )
     );
 
     addFilter(
@@ -175,7 +195,12 @@ export default function Board() {
                             time
                         }
                         archivedAt
-                        isBlocked
+                        blockedBy {
+                            id
+                            title
+                            status
+                            archivedAt
+                        }
                         labels
                         priority
                         estimatedTime

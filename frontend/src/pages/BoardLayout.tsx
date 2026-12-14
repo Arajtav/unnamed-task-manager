@@ -71,7 +71,12 @@ export default function BoardLayout(props: RouteSectionProps) {
                                 time
                             }
                             archivedAt
-                            isBlocked
+                            blockedBy {
+                                id
+                                title
+                                status
+                                archivedAt
+                            }
                             labels
                             priority
                             estimatedTime

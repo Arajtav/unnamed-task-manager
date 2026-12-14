@@ -112,6 +112,7 @@ export default function TaskColumn(props: {
                                 }
                                 isArchived={task.archivedAt != null}
                                 isTracked={timeTracking.isTracking(task.id)}
+                                isBlocked={task.blockedBy.filter(t => !t.archivedAt).length > 0}
                             />
                         </div>
                     )}

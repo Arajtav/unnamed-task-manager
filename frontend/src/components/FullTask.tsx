@@ -103,6 +103,7 @@ export default function FullTask(props: { id: number; setId: (id: number | null)
         }
     );
 
+    // I honestly don't remember what was that supposed to solve but I don't like it.
     createComputed(() => {
         const d = data();
         if (d) setTask(reconcile(d));
