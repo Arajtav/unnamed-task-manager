@@ -39,7 +39,18 @@ export default function FullTask(props: { id: number; setId: (id: number | null)
                             id
                             title
                             createdAt
-                            description
+                            description {
+                                content
+                            }
+                            revisions {
+                                id
+                                content
+                                author {
+                                    id
+                                    handle
+                                }
+                                updatedAt
+                            }
                             author {
                                 email
                                 user {

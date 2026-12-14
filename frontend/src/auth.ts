@@ -85,16 +85,15 @@ export const client = {
 };
 
 export function handleAuthError(error: CombinedError | undefined): boolean {
-    if (!error) return false;
-
-    if (error.response?.status == 401) {
+    if (error?.response?.status == 401) {
         const location = window.location;
         const url = location.pathname + location.search;
 
         location.assign(`/login?auto=1&back=${encodeURIComponent(url)}`);
+        return true;
     }
 
-    return true;
+    return false;
 }
 
 export type PasskeyError = { type: "not_allowed" } | { type: "unknown" };

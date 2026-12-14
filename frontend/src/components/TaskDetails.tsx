@@ -110,10 +110,10 @@ export default function TaskDetails(props: {
             <div class="space-y-4">
                 <div>
                     <div class="text-sm font-semibold text-base-content/70">
-                        {t("taskDetails.descriptionLabel")}
+                        {t("taskDetails.descriptionLabel", props.task.revisions?.length)}
                     </div>
                     <p class="mt-1 whitespace-pre-wrap">
-                        {t("taskDetails.description", props.task.description)}
+                        {t("taskDetails.description", props.task.description?.content ?? null)}
                     </p>
                 </div>
 

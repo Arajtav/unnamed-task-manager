@@ -90,10 +90,27 @@ export type TimeLogged = {
     user: UserWithEmails | null;
 };
 
+export type BaseRevision = {
+    content: string;
+};
+
+export type Revision = BaseRevision & {
+    id: string;
+    author: BaseUser | null;
+    updatedAt: Date;
+};
+
+export type RevisionRaw = Replace<Revision, "updatedAt", string>;
+
+export function processRevision(from: RevisionRaw): Revision {
+    return { ...from, updatedAt: new Date(from.updatedAt) };
+}
+
 export type CompleteTask = {
     id: number;
     title: string;
-    description: string | null;
+    description: BaseRevision | null;
+    revisions: Revision[] | undefined;
     createdAt: Date;
     author: UserFromEmail;
     status: string;
@@ -107,7 +124,15 @@ export type CompleteTask = {
 };
 
 export type CompleteTaskRaw = Replace<
-    Replace<Replace<CompleteTask, "blockedBy", MinimalTaskRaw[]>, "archivedAt", string | null>,
+    Replace<
+        Replace<
+            Replace<CompleteTask, "revisions", RevisionRaw[] | undefined>,
+            "blockedBy",
+            MinimalTaskRaw[]
+        >,
+        "archivedAt",
+        string | null
+    >,
     "createdAt",
     string
 >;
@@ -118,6 +143,8 @@ export function processCompleteTask(from: CompleteTaskRaw): CompleteTask {
         createdAt: new Date(from.createdAt),
         archivedAt: doIfNotNull(from.archivedAt, s => new Date(s)),
         blockedBy: from.blockedBy.map(t => processMinimalTask(t)),
+        revisions:
+            from.revisions === undefined ? undefined : from.revisions.map(r => processRevision(r)),
     };
 }
 

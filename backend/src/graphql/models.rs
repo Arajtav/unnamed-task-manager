@@ -2,6 +2,7 @@ pub mod board;
 pub mod board_access;
 pub mod board_task_status;
 pub mod email;
+pub mod revision;
 pub mod task;
 pub mod task_user_time;
 pub mod time_series;

@@ -34,7 +34,7 @@ export default function TaskEditForm(props: {
 
     const task = untrack(() => props.task);
     const [title, setTitle] = createSignal(task.title);
-    const [description, setDescription] = createSignal(task.description ?? "");
+    const [description, setDescription] = createSignal(task.description?.content ?? "");
     const [status, setStatus] = createSignal(task.status);
     const originalAssignees = new Set(task.assignees.map(a => a.email));
     const [assignees, setAssignees] = createSignal(new Set(originalAssignees));
@@ -170,7 +170,7 @@ export default function TaskEditForm(props: {
 
         const fields = {
             title: newValueOrUndefined(title(), task.title),
-            description: newValueOrUndefined(description(), task.description ?? ""),
+            description: newValueOrUndefined(description(), task.description?.content ?? ""),
             status: newValueOrUndefined(status(), task.status),
             priority: newValueOrUndefined(priority(), task.priority),
             isArchived: newValueOrUndefined(isArchived(), task.archivedAt != null),
@@ -197,7 +197,9 @@ export default function TaskEditForm(props: {
                         id
                         title
                         createdAt
-                        description
+                        description {
+                            content
+                        }
                         author {
                             email
                             user {

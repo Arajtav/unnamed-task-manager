@@ -148,7 +148,7 @@ export const dict: RawDictionary = {
         create: "Create",
     },
     taskDetails: {
-        descriptionLabel: "Description",
+        descriptionLabel: (c: number | undefined) => (c ? `Description (${c})` : "Description"),
         description: (description: string | null) => description || "No description provided.",
         author: "Author",
         assignedTo: "Assigned to",

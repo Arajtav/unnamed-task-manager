@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 use crate::{
     graphql::{
-        db_err, get_db,
-        models::{board::Board, email::Email, task_user_time::TaskUserTime},
+        db_err, forbidden, get_db, get_user,
+        models::{board::Board, email::Email, revision::Revision, task_user_time::TaskUserTime},
         vec_map,
     },
     models,
@@ -150,7 +150,7 @@ impl Task {
     }
 
     #[instrument(name = "Task.description", level = "debug", skip_all, fields(task_id = self.id))]
-    async fn description(&self, ctx: &Context<'_>) -> Result<Option<String>> {
+    async fn description(&self, ctx: &Context<'_>) -> Result<Option<Revision>> {
         let db = get_db(ctx);
 
         Ok(models::revision::Entity::find()
@@ -159,7 +159,33 @@ impl Task {
             .one(db)
             .await
             .map_err(db_err)?
-            .map(|r| r.description))
+            .map(Revision::from))
+    }
+
+    #[instrument(name = "Task.revisions", level = "debug", skip_all, fields(task_id = self.id))]
+    async fn revisions(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
+        let user = get_user(ctx);
+        let db = get_db(ctx);
+
+        if !user.is_admin {
+            let access = models::board_access::Entity::find_by_id((self.board_id, user.id))
+                .one(db)
+                .await
+                .map_err(db_err)?;
+
+            if access.is_none_or(|access| !access.is_moderator) {
+                return Err(forbidden());
+            }
+        }
+
+        Ok(vec_map(
+            models::revision::Entity::find()
+                .filter(models::revision::Column::TaskId.eq(self.id))
+                .order_by_desc(models::revision::Column::UpdatedAt)
+                .all(db)
+                .await
+                .map_err(db_err)?,
+        ))
     }
 }
 
