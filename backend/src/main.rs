@@ -176,17 +176,21 @@ async fn main() -> std::io::Result<()> {
 
                 let mut guard = auth.lock().await;
                 let initial_len = guard.len();
-                auth::sweep(&mut *guard);
-                let left = guard.len();
-                let removed = initial_len - left;
-                tracing::info!("Auth sweep, removed: {}, left: {}", removed, left);
+                if initial_len > 0 {
+                    auth::sweep(&mut *guard);
+                    let left = guard.len();
+                    let removed = initial_len - left;
+                    tracing::info!("Auth sweep, removed: {}, left: {}", removed, left);
+                }
 
                 let mut guard = reg.lock().await;
                 let initial_len = guard.len();
-                auth::sweep(&mut *guard);
-                let left = guard.len();
-                let removed = initial_len - left;
-                tracing::info!("Reg sweep, removed: {}, left: {}", removed, left);
+                if initial_len > 0 {
+                    auth::sweep(&mut *guard);
+                    let left = guard.len();
+                    let removed = initial_len - left;
+                    tracing::info!("Reg sweep, removed: {}, left: {}", removed, left);
+                }
             }
         });
     }
