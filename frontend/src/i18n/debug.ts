@@ -2,6 +2,9 @@ import { Priority, type Invite } from "../gqlTypes";
 
 export const dict = {
     title: "TITLE",
+    notFoundTitle: "NOT FOUND TITLE",
+    notFound: "NOT FOUND",
+    goHome: "GO HOME",
     // DO NOT USE THIS PLEASE.
     genericError: "GENERIC ERROR",
     permissions: {

@@ -2,6 +2,9 @@ import { Priority, type Invite } from "../gqlTypes";
 
 export const dict: RawDictionary = {
     title: "Task Manager",
+    notFoundTitle: "Task manager - Not found",
+    notFound: "This page doesn't exist",
+    goHome: "Go back home",
     genericError: "Something went wrong",
     permissions: {
         admin: "Admin",

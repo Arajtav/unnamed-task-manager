@@ -9,7 +9,8 @@ import Join from "./pages/Join";
 import Settings from "./pages/Settings";
 import BoardSettings from "./pages/BoardSettings";
 import Users from "./pages/Users";
-import { MetaProvider, Title } from "@solidjs/meta";
+import { MetaProvider } from "@solidjs/meta";
+import NotFound from "./pages/NotFound";
 
 const INT = /^\d+$/;
 
@@ -27,7 +28,7 @@ export default function App() {
                 </Route>
                 <Route path="/settings" component={Settings} />
                 <Route path="/users" component={Users} />
-                <Route path="*" component={() => <Title>Not Found</Title>} />
+                <Route path="*" component={NotFound} />
             </Router>
         </MetaProvider>
     );
