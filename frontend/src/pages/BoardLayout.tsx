@@ -20,7 +20,7 @@ export default function BoardLayout(props: RouteSectionProps) {
     const [fullBoard, setFullBoard] = createStore({} as FullBoard);
     const [loading, setLoading] = createSignal<"yes" | "no" | "error">("yes");
 
-    const bnDefault = { createTask: "", search: "archived:false" };
+    const bnDefault = { createTask: "", search: "" };
     const [boardNav, setBoardNav] = createStore<BoardNavSettings>({ ...bnDefault });
 
     // Actually when going to settings createTask should close to false TODO.
