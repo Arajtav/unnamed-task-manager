@@ -1,4 +1,4 @@
-use std::{env, process::exit};
+use std::{env, mem::DropGuard, process::exit};
 
 use actix_cors::Cors;
 use actix_session::{SessionExt, SessionMiddleware, storage::CookieSessionStore};
@@ -15,6 +15,9 @@ use async_graphql_actix_web::{GraphQLRequest, GraphQLResponse};
 use base64::Engine;
 use chrono::Utc;
 use dotenv::dotenv;
+use opentelemetry::trace::TracerProvider;
+use opentelemetry_otlp::{Protocol, SpanExporter, WithExportConfig};
+use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
 use sea_orm::{
     ColumnTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, QueryFilter,
 };
@@ -31,18 +34,44 @@ mod auth;
 mod graphql;
 mod models;
 
-fn init_tracing() {
-    tracing_subscriber::registry()
-        .with(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,async_graphql=warn,sqlx=warn")),
+fn build_otel_provider() -> Option<SdkTracerProvider> {
+    env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok()?;
+
+    let exporter = SpanExporter::builder()
+        .with_http()
+        .with_protocol(Protocol::HttpBinary)
+        .build()
+        .expect("failed to build OTLP exporter");
+
+    Some(
+        SdkTracerProvider::builder()
+            .with_batch_exporter(exporter)
+            .with_resource(Resource::builder().build())
+            .build(),
+    )
+}
+
+fn init_tracing() -> Option<SdkTracerProvider> {
+    let provider = build_otel_provider();
+    let otel_layer = provider.as_ref().map(|p| {
+        tracing_opentelemetry::layer().with_tracer(
+            p.tracer(env::var("OTEL_SERVICE_NAME").expect("OTEL_SERVICE_NAME missing")),
         )
+    });
+
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new("info,async_graphql=warn,sqlx=warn,opentelemetry_sdk=warn,opentelemetry-otlp=warn,reqwest=error,hyper_util=error")
+        }))
         .with(
             tracing_tree::HierarchicalLayer::new(2)
                 .with_targets(true)
                 .with_bracketed_fields(true),
         )
+        .with(otel_layer)
         .init();
+
+    provider
 }
 
 const DEFAULT_SESSION_TTL_SECS: i64 = 60 * 60 * 24;
@@ -134,7 +163,17 @@ pub struct Origin(String);
 async fn main() -> std::io::Result<()> {
     let _ = dotenv();
 
-    init_tracing();
+    let otel = DropGuard::new(init_tracing(), |provider| {
+        if let Some(p) = provider
+            && p.shutdown().is_err()
+        {
+            tracing::error!("OTEL shutdown failed");
+        }
+    });
+
+    if otel.is_none() {
+        tracing::info!("OTEL not initialized");
+    }
 
     let database_url = env::var("DATABASE_URL").expect("DATABASE_URL missing");
     let session_ttl = ThinData(SessionTtl(if let Ok(v) = env::var("SESSION_TTL") {
