@@ -142,7 +142,7 @@ export default function TaskEditForm(props: {
     const isEditing = createMemo(
         () =>
             title() != task.title ||
-            (description() ?? "") != (task.description ?? "") ||
+            (description() ?? "") != (task.description?.content ?? "") ||
             status() != task.status ||
             priority() != task.priority ||
             estimatedTime() != task.estimatedTime ||
