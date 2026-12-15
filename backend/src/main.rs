@@ -132,7 +132,7 @@ pub struct Origin(String);
 
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
-    dotenv().expect("env missing");
+    let _ = dotenv();
 
     init_tracing();
 
