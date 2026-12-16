@@ -8,7 +8,7 @@ use actix_web::{
     cookie::Key,
     dev::{ServiceRequest, ServiceResponse},
     middleware::{self, Next, NormalizePath},
-    web::{Data, ThinData, post, scope},
+    web::{Data, ThinData, get, post, scope},
 };
 use async_graphql::{EmptySubscription, Schema};
 use async_graphql_actix_web::{GraphQLRequest, GraphQLResponse};
@@ -446,6 +446,10 @@ async fn main() -> std::io::Result<()> {
                     .build(),
             )
             .wrap(TracingLogger::<AppRootSpan>::new())
+            .route(
+                "/health",
+                get().to(|| async { actix_web::HttpResponse::NoContent().finish() }),
+            )
             .service(
                 scope("/auth")
                     .route("/login/start", post().to(auth::login_start))
@@ -457,8 +461,8 @@ async fn main() -> std::io::Result<()> {
             .service(
                 actix_web::web::resource("/graphql")
                     .wrap(middleware::from_fn(require_auth))
-                    .route(actix_web::web::get().to(graphql_panel))
-                    .route(actix_web::web::post().to(graphql)),
+                    .route(get().to(graphql_panel))
+                    .route(post().to(graphql)),
             )
     })
     .bind(("127.0.0.1", 8080))?
