@@ -162,6 +162,25 @@ impl Task {
             .map(Revision::from))
     }
 
+    #[instrument(name = "Task.descriptionPreview", level = "debug", skip_all, fields(task_id = self.id))]
+    async fn description_preview(&self, ctx: &Context<'_>) -> Result<String> {
+        let db = get_db(ctx);
+
+        Ok(models::revision::Entity::find()
+            .filter(models::revision::Column::TaskId.eq(self.id))
+            .order_by_desc(models::revision::Column::UpdatedAt)
+            .one(db)
+            .await
+            .map_err(db_err)?
+            .map_or_default(|t| t.description)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .take(2)
+            .collect::<Vec<&str>>()
+            .join("\n"))
+    }
+
     #[instrument(name = "Task.revisions", level = "debug", skip_all, fields(task_id = self.id))]
     async fn revisions(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
         let user = get_user(ctx);

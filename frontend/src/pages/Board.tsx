@@ -202,6 +202,7 @@ export default function Board() {
                             archivedAt
                         }
                         labels
+                        descriptionPreview
                         priority
                         estimatedTime
                     }

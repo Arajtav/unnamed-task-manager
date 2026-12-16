@@ -47,7 +47,7 @@ const meta = {
     ],
     argTypes: {
         title: { control: "text" },
-        description: { control: "text" },
+        descriptionPreview: { control: "text" },
         labels: { control: "object" },
         assignees: { control: "object" },
         author: { control: "object" },
@@ -75,7 +75,7 @@ const meta = {
         onLabelClick: fn(),
 
         title: "Example task",
-        description: "Yeah so this is the description.",
+        descriptionPreview: "Yeah so this is the description.",
 
         assignees: [example, test],
         onAssigneeClick: fn(),
@@ -285,20 +285,20 @@ export const LongTitle: Story = {
 
 export const LongDescription: Story = {
     args: {
-        description: "meow ".repeat(100) + "This probably shouldn't be visible.",
+        descriptionPreview: "meow ".repeat(100) + "This probably shouldn't be visible.",
     },
 };
 
 export const EmptyDescription: Story = {
     args: {
-        description: "",
+        descriptionPreview: "",
     },
 };
 
 export const Minimal: Story = {
     args: {
         labels: [],
-        description: "",
+        descriptionPreview: "",
         assignees: [],
         deadline: null,
         timeLogged: 0,
@@ -319,7 +319,7 @@ export const Maximal: Story = {
             "bottomend",
             "topend",
         ],
-        description: "Meow :3 ".repeat(20),
+        descriptionPreview: "Meow :3 ".repeat(20),
         assignees: [example, test, demo, sample, placeholder],
         priority: 3,
         deadline: fromNow(-1 * DAY),

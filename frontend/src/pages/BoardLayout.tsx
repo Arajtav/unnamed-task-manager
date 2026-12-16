@@ -78,6 +78,7 @@ export default function BoardLayout(props: RouteSectionProps) {
                                 archivedAt
                             }
                             labels
+                            descriptionPreview
                             priority
                             estimatedTime
                         }

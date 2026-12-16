@@ -23,6 +23,7 @@ export type PreviewTask = {
     labels: string[];
     priority: Priority;
     estimatedTime: number | null;
+    descriptionPreview: string;
 };
 
 export type PreviewTaskRaw = Replace<

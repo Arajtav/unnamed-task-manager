@@ -12,7 +12,7 @@ export type TaskProps = {
     onLabelClick: (label: string) => void;
 
     title: string;
-    description: string;
+    descriptionPreview: string;
 
     assignees: UserFromEmail[];
     onAssigneeClick: (assignee: string) => void;
@@ -96,7 +96,7 @@ function Task(props: TaskProps) {
                 </div>
                 <div>
                     <div class="wrap-break-word">{props.title}</div>
-                    <div class="opacity-70 line-clamp-2">{props.description}</div>
+                    <div class="opacity-70 line-clamp-2">{props.descriptionPreview}</div>
                 </div>
                 <Show when={props.assignees.length > 0}>
                     <div class="flex flex-row items-center">

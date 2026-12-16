@@ -108,6 +108,7 @@ export default function TaskForm(props: {
                         labels
                         priority
                         estimatedTime
+                        descriptionPreview
                     }
                 }
             `,

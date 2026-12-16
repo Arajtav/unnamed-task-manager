@@ -225,6 +225,7 @@ export default function TaskEditForm(props: {
                         labels
                         priority
                         estimatedTime
+                        descriptionPreview
                     }
                 }
             `,

@@ -97,7 +97,6 @@ export default function TaskColumn(props: {
                                 onLabelClick={label =>
                                     setBoardNav("search", search => `${search} label:${label}`)
                                 }
-                                description=""
                                 onAssigneeClick={assignee =>
                                     setBoardNav(
                                         "search",
