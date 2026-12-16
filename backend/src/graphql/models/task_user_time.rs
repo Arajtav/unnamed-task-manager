@@ -21,7 +21,15 @@ pub struct TaskUserTime {
 
 #[ComplexObject]
 impl TaskUserTime {
-    #[instrument(name = "TaskUserTime.user", level = "debug", skip_all, fields(target_user_id = ?self.user_id))]
+    #[instrument(
+        name = "TaskUserTime.user",
+        skip_all,
+        fields(
+            target_user.id = self.user_id.map(tracing::field::display),
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     pub async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
         let db = get_db(ctx);
 

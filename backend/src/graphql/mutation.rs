@@ -5,7 +5,7 @@ use sea_orm::{
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, IntoActiveModel, ModelTrait,
     QueryFilter, QueryOrder, SqlErr, Statement, TransactionTrait,
-    sea_query::{Expr, OnConflict},
+    sea_query::Expr,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -217,7 +217,15 @@ pub struct MutationRoot;
 
 #[Object]
 impl MutationRoot {
-    #[instrument(name = "Mutation.create_user", skip_all)]
+    #[instrument(
+        name = "Mutation.create_user",
+        skip_all,
+        fields(
+            target_user.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn create_user(
         &self,
         ctx: &Context<'_>,
@@ -252,10 +260,20 @@ impl MutationRoot {
 
         tx.commit().await.map_err(db_err)?;
 
+        tracing::Span::current().record("target_user.id", tracing::field::display(user.id));
+
         Ok(User::from(user))
     }
 
-    #[instrument(name = "Mutation.update_user", skip_all, fields(target_user_id = %user_id))]
+    #[instrument(
+        name = "Mutation.update_user",
+        skip_all,
+        fields(
+            target_user.id = %user_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn update_user(
         &self,
         ctx: &Context<'_>,
@@ -318,7 +336,15 @@ impl MutationRoot {
         Ok(User::from(user))
     }
 
-    #[instrument(name = "Mutation.create_board", skip_all)]
+    #[instrument(
+        name = "Mutation.create_board",
+        skip_all,
+        fields(
+            board.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn create_board(&self, ctx: &Context<'_>, name: String) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -355,10 +381,21 @@ impl MutationRoot {
 
         tx.commit().await.map_err(db_err)?;
 
+        tracing::Span::current().record("board.id", board.id);
+
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.update_board", skip_all, fields(board_id = id))]
+    #[instrument(
+        name = "Mutation.update_board",
+        skip_all,
+        fields(
+            board.id = id,
+            board.set_archived = is_archived,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn update_board(
         &self,
         ctx: &Context<'_>,
@@ -415,7 +452,16 @@ impl MutationRoot {
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.create_task", skip_all, fields(board_id = board_id))]
+    #[instrument(
+        name = "Mutation.create_task",
+        skip_all,
+        fields(
+            board.id = board_id,
+            task.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn create_task(
         &self,
         ctx: &Context<'_>,
@@ -491,10 +537,20 @@ impl MutationRoot {
 
         tx.commit().await.map_err(db_err)?;
 
+        tracing::Span::current().record("task.id", task.id);
+
         Ok(Task::from(task))
     }
 
-    #[instrument(name = "Mutation.update_task", skip_all, fields(task_id = id))]
+    #[instrument(
+        name = "Mutation.update_task",
+        skip_all,
+        fields(
+            task.id = id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn update_task(
         &self,
         ctx: &Context<'_>,
@@ -614,7 +670,17 @@ impl MutationRoot {
         Ok(Task::from(task))
     }
 
-    #[instrument(name = "Mutation.add_access", skip_all, fields(board_id = board_id, target_user_id = %user_id, is_moderator = is_moderator))]
+    #[instrument(
+        name = "Mutation.add_access",
+        skip_all,
+        fields(
+            board.id = board_id,
+            target_user.id = %user_id,
+            access.is_moderator = is_moderator,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn add_access(
         &self,
         ctx: &Context<'_>,
@@ -624,20 +690,21 @@ impl MutationRoot {
     ) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
+        let tx = db.begin().await.map_err(db_err)?;
 
         if !user.is_admin {
             let access = models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(db)
+                .one(&tx)
                 .await
                 .map_err(db_err)?;
 
-            if access.is_none_or(|access| !access.is_moderator) || is_moderator {
+            if access.is_none_or(|access| !access.is_moderator) {
                 return Err(forbidden());
             }
         }
 
         let board = models::board::Entity::find_by_id(board_id)
-            .one(db)
+            .one(&tx)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
@@ -646,29 +713,49 @@ impl MutationRoot {
             return Err(forbidden());
         }
 
-        let access = models::board_access::ActiveModel {
-            board_id: Set(board_id),
-            user_id: Set(user_id),
-            is_moderator: Set(is_moderator),
-        };
-
-        models::board_access::Entity::insert(access)
-            .on_conflict(
-                OnConflict::columns([
-                    models::board_access::Column::BoardId,
-                    models::board_access::Column::UserId,
-                ])
-                .update_column(models::board_access::Column::IsModerator)
-                .to_owned(),
-            )
-            .exec(db)
+        let target = models::board_access::Entity::find_by_id((board_id, user_id))
+            .one(&tx)
             .await
             .map_err(db_err)?;
+
+        match target {
+            None => {
+                models::board_access::ActiveModel {
+                    board_id: Set(board_id),
+                    user_id: Set(user_id),
+                    is_moderator: Set(is_moderator),
+                }
+                .insert(&tx)
+                .await
+                .map_err(db_err)?;
+            }
+            Some(target) if target.is_moderator != is_moderator => {
+                if !user.is_admin {
+                    return Err(forbidden());
+                }
+
+                let mut target = target.into_active_model();
+                target.is_moderator = Set(is_moderator);
+                target.update(&tx).await.map_err(db_err)?;
+            }
+            Some(_) => {}
+        }
+
+        tx.commit().await.map_err(db_err)?;
 
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.remove_access", skip_all, fields(board_id = board_id, target_user_id = %user_id))]
+    #[instrument(
+        name = "Mutation.remove_access",
+        skip_all,
+        fields(
+            board.id = board_id,
+            target_user.id = %user_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn remove_access(
         &self,
         ctx: &Context<'_>,
@@ -712,7 +799,15 @@ impl MutationRoot {
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.add_invite", skip_all, fields(target_user_id = %user_id))]
+    #[instrument(
+        name = "Mutation.add_invite",
+        skip_all,
+        fields(
+            target_user.id = %user_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn add_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
         let db = get_db(ctx);
         let current = get_user(ctx);
@@ -735,7 +830,15 @@ impl MutationRoot {
         Ok(User::from(user))
     }
 
-    #[instrument(name = "Mutation.remove_invite", skip_all, fields(target_user_id = %user_id))]
+    #[instrument(
+        name = "Mutation.remove_invite",
+        skip_all,
+        fields(
+            target_user.id = %user_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn remove_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
         let db = get_db(ctx);
         let current = get_user(ctx);
@@ -758,7 +861,15 @@ impl MutationRoot {
         Ok(User::from(user))
     }
 
-    #[instrument(name = "Mutation.add_task_status", skip_all, fields(board_id = board_id))]
+    #[instrument(
+        name = "Mutation.add_task_status",
+        skip_all,
+        fields(
+            board.id = board_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn add_task_status(
         &self,
         ctx: &Context<'_>,
@@ -810,7 +921,15 @@ impl MutationRoot {
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.update_task_status", skip_all, fields(board_id = board_id))]
+    #[instrument(
+        name = "Mutation.update_task_status",
+        skip_all,
+        fields(
+            board.id = board_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn update_task_status(
         &self,
         ctx: &Context<'_>,
@@ -880,7 +999,16 @@ impl MutationRoot {
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Mutation.create_time_tracking_entry", skip_all, fields(task_id = task_id))]
+    #[instrument(
+        name = "Mutation.create_time_tracking_entry",
+        skip_all,
+        fields(
+            task.id = task_id,
+            entry.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn create_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -926,10 +1054,20 @@ impl MutationRoot {
 
         let entry = entry.insert(db).await.map_err(db_err)?;
 
+        tracing::Span::current().record("entry.id", entry.id);
+
         Ok(TimeTrackingEntry::from(entry))
     }
 
-    #[instrument(name = "Mutation.update_time_tracking_entry", skip_all, fields(entry_id = id))]
+    #[instrument(
+        name = "Mutation.update_time_tracking_entry",
+        skip_all,
+        fields(
+            entry.id = id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn update_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -988,7 +1126,16 @@ impl MutationRoot {
         Ok(TimeTrackingEntry::from(entry))
     }
 
-    #[instrument(name = "Mutation.remove_task_time_tracking_entry", skip_all, fields(task_id = task_id, entry_id = id))]
+    #[instrument(
+        name = "Mutation.remove_task_time_tracking_entry",
+        skip_all,
+        fields(
+            task.id = task_id,
+            entry.id = id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn remove_task_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -1039,7 +1186,16 @@ impl MutationRoot {
         Ok(task.map(Task::from))
     }
 
-    #[instrument(name = "Mutation.add_task_block", skip_all, fields(task_id = task_id, blocked_by = blocked_by))]
+    #[instrument(
+        name = "Mutation.add_task_block",
+        skip_all,
+        fields(
+            task.id = task_id,
+            task.blocked_by = blocked_by,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn add_task_block(
         &self,
         ctx: &Context<'_>,
@@ -1127,7 +1283,16 @@ impl MutationRoot {
         }
     }
 
-    #[instrument(name = "Mutation.remove_task_block", skip_all, fields(task_id = task_id, blocked_by = blocked_by))]
+    #[instrument(
+        name = "Mutation.remove_task_block",
+        skip_all,
+        fields(
+            task.id = task_id,
+            task.blocked_by = blocked_by,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn remove_task_block(
         &self,
         ctx: &Context<'_>,

@@ -23,7 +23,15 @@ pub struct Revision {
 
 #[ComplexObject]
 impl Revision {
-    #[instrument(name = "Revision.author", level = "debug", skip_all, fields(revision_id = %self.id))]
+    #[instrument(
+        name = "Revision.author",
+        skip_all,
+        fields(
+            target_user.id = self.author.map(tracing::field::display),
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn author(&self, ctx: &Context<'_>) -> Result<Option<User>> {
         let Some(author) = self.author else {
             return Ok(None);

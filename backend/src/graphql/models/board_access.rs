@@ -14,24 +14,19 @@ use crate::{
 pub struct BoardAccess {
     user_id: Uuid,
     is_moderator: bool,
-
-    #[graphql(skip)]
-    board_id: i32,
-}
-
-impl From<models::board_access::Model> for BoardAccess {
-    fn from(access: models::board_access::Model) -> Self {
-        Self {
-            user_id: access.user_id,
-            is_moderator: access.is_moderator,
-            board_id: access.board_id,
-        }
-    }
 }
 
 #[ComplexObject]
 impl BoardAccess {
-    #[instrument(name = "BoardAccess.user", level = "debug", skip_all, fields(board_id = self.board_id, target_user_id = %self.user_id))]
+    #[instrument(
+        name = "BoardAccess.user",
+        skip_all,
+        fields(
+            target_user.id = %self.user_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn user(&self, ctx: &Context<'_>) -> Result<User> {
         let db = get_db(ctx);
 
@@ -41,5 +36,14 @@ impl BoardAccess {
             .map_err(db_err)?;
 
         Ok(User::from(user))
+    }
+}
+
+impl From<models::board_access::Model> for BoardAccess {
+    fn from(access: models::board_access::Model) -> Self {
+        Self {
+            user_id: access.user_id,
+            is_moderator: access.is_moderator,
+        }
     }
 }

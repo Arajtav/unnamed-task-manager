@@ -16,7 +16,14 @@ pub struct Email {
 
 #[ComplexObject]
 impl Email {
-    #[instrument(name = "Email.user", level = "debug", skip_all, fields(email = %self.email))]
+    #[instrument(
+        name = "Email.user",
+        skip_all,
+        fields(
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
         let db = get_db(ctx);
 

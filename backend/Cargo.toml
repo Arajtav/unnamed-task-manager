@@ -7,12 +7,7 @@ publish = false
 actix-cors = "0.7.2"
 actix-session = { version = "0.11.0", features = ["cookie-session"] }
 actix-web = "4.15.0"
-async-graphql = { version = "7.2.1", features = [
-    "chrono",
-    "uuid",
-    "graphiql",
-    "tracing",
-] }
+async-graphql = { version = "7.2.1", features = ["chrono", "uuid", "graphiql"] }
 async-graphql-actix-web = "7.2.1"
 async-trait = "0.1.92"
 base64 = "0.23.1"
@@ -20,6 +15,7 @@ chrono = "0.4.45"
 chrono-tz = "0.10.4"
 dotenv = "0.15.0"
 email-validator-rfc5322 = "0.1.0"
+git-version = "0.3.9"
 log = "0.4.34"
 opentelemetry = "0.33.1"
 opentelemetry-otlp = { version = "0.33.1", features = [
@@ -33,13 +29,14 @@ sea-orm = { version = "2.0.2", features = [
     "sqlx-sqlite",
     "runtime-tokio",
     "macros",
+    "tracing-spans",
 ] }
 serde = { version = "1.0.229", features = ["derive"] }
 simple-webauthn = { git = "https://github.com/Arajtav/simple-webauthn.git", version = "0.0.0" }
 strum = { version = "0.28.0", features = ["derive"] }
 tokio = { version = "1.53.1", features = ["full"] }
 tracing = "0.1.44"
-tracing-actix-web = "0.7.25"
+tracing-actix-web = { version = "0.7.26", features = ["opentelemetry_0_33"] }
 tracing-opentelemetry = "0.34.0"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tracing-tree = "0.4.1"

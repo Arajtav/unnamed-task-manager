@@ -50,7 +50,16 @@ impl User {
 
 #[ComplexObject]
 impl User {
-    #[instrument(name = "User.emails", level = "debug", skip_all, fields(target_user_id = %self.id))]
+    #[instrument(
+        name = "User.emails",
+        skip_all,
+        fields(
+            target_user.id = %self.id,
+            db.response.returned_rows = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn emails(&self, ctx: &Context<'_>) -> Result<Vec<String>> {
         let db = get_db(ctx);
 
@@ -60,11 +69,17 @@ impl User {
             .await
             .map_err(db_err)?;
 
+        tracing::Span::current().record("db.response.returned_rows", emails.len());
+
         Ok(vec_map(emails))
     }
 
     // Only for admins and self.
-    #[instrument(name = "User.invite", level = "debug", skip_all, fields(target_user_id = %self.id))]
+    #[instrument(
+        name = "User.invite",
+        skip_all,
+        fields(target_user.id = %self.id, error.type = tracing::field::Empty)
+    )]
     async fn invite(&self, ctx: &Context<'_>) -> Result<Option<String>> {
         self.ensure_self_or_admin(ctx)?;
         Ok(self.invite.clone())

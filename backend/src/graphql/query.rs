@@ -27,14 +27,28 @@ pub struct QueryRoot;
 
 #[Object]
 impl QueryRoot {
-    #[instrument(name = "Query.me", level = "debug", skip_all)]
+    #[instrument(
+        name = "Query.me",
+        skip_all,
+        fields(
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn me(&self, ctx: &Context<'_>) -> User {
         let user = get_user(ctx);
 
         User::from(user.clone())
     }
 
-    #[instrument(name = "Query.users", skip_all)]
+    #[instrument(
+        name = "Query.users",
+        skip_all,
+        fields(
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn users(&self, ctx: &Context<'_>) -> Result<Vec<User>> {
         let db = get_db(ctx);
         let users = models::user::Entity::find().all(db).await.map_err(db_err)?;
@@ -42,7 +56,15 @@ impl QueryRoot {
         Ok(vec_map(users))
     }
 
-    #[instrument(name = "Query.boards", skip_all, fields(name = ?name))]
+    #[instrument(
+        name = "Query.boards",
+        skip_all,
+        fields(
+            filter.by_name = name.is_some(),
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn boards(
         &self,
         ctx: &Context<'_>,
@@ -74,7 +96,15 @@ impl QueryRoot {
         Ok(vec_map(boards))
     }
 
-    #[instrument(name = "Query.board", skip_all, fields(board_id = id))]
+    #[instrument(
+        name = "Query.board",
+        skip_all,
+        fields(
+            board.id = id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn board(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Board>> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -95,7 +125,15 @@ impl QueryRoot {
         Ok(board.map(Board::from))
     }
 
-    #[instrument(name = "Query.task", skip_all, fields(task_id = id))]
+    #[instrument(
+        name = "Query.task",
+        skip_all,
+        fields(
+            task.id = id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn task(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Task>> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -119,7 +157,18 @@ impl QueryRoot {
         Ok(Some(Task::from(task)))
     }
 
-    #[instrument(name = "Query.time_entries", skip_all, fields(since = ?since, to = ?to, target_user_id = ?user_id, task_id = ?task_id))]
+    #[instrument(
+        name = "Query.time_entries",
+        skip_all,
+        fields(
+            filter.since = since.map(tracing::field::display),
+            filter.to = to.map(tracing::field::display),
+            target_user.id = user_id.map(tracing::field::display),
+            task.id = task_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn time_entries(
         &self,
         ctx: &Context<'_>,
@@ -175,7 +224,18 @@ impl QueryRoot {
         Ok(vec_map(entries))
     }
 
-    #[instrument(name = "Query.time_summary", skip_all, fields(from_date = %from_date, to_date = %to_date, timezone = ?timezone, resolution = ?resolution))]
+    #[instrument(
+        name = "Query.time_summary",
+        skip_all,
+        fields(
+            time.from = %from_date,
+            time.to = %to_date,
+            time.zone = timezone.as_deref(),
+            time.resolution = ?resolution,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn time_summary(
         &self,
         ctx: &Context<'_>,

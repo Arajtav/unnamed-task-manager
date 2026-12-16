@@ -50,7 +50,16 @@ impl From<models::task::Model> for Task {
 
 #[ComplexObject]
 impl Task {
-    #[instrument(name = "Task.board", level = "debug", skip_all, fields(task_id = self.id, board_id = self.board_id))]
+    #[instrument(
+        name = "Task.board",
+        skip_all,
+        fields(
+            task.id = self.id,
+            board.id = self.board_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn board(&self, ctx: &Context<'_>) -> Result<Board> {
         let db = get_db(ctx);
 
@@ -62,7 +71,15 @@ impl Task {
         Ok(Board::from(board))
     }
 
-    #[instrument(name = "Task.time_logged", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.time_logged",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn time_logged(&self, ctx: &Context<'_>) -> Result<Vec<TaskUserTime>> {
         let db = get_db(ctx);
 
@@ -89,7 +106,15 @@ impl Task {
         Ok(time_logged)
     }
 
-    #[instrument(name = "Task.blocking", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.blocking",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn blocking(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
         let db = get_db(ctx);
 
@@ -106,7 +131,15 @@ impl Task {
         Ok(vec_map(tasks))
     }
 
-    #[instrument(name = "Task.blocked_by", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.blocked_by",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn blocked_by(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
         let db = get_db(ctx);
 
@@ -123,7 +156,15 @@ impl Task {
         Ok(vec_map(tasks))
     }
 
-    #[instrument(name = "Task.labels", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.labels",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn labels(&self, ctx: &Context<'_>) -> Result<Vec<String>> {
         let db = get_db(ctx);
 
@@ -136,7 +177,15 @@ impl Task {
         Ok(vec_map(labels))
     }
 
-    #[instrument(name = "Task.assignees", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.assignees",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn assignees(&self, ctx: &Context<'_>) -> Result<Vec<Email>> {
         let db = get_db(ctx);
 
@@ -149,7 +198,15 @@ impl Task {
         Ok(vec_map(assignees))
     }
 
-    #[instrument(name = "Task.description", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.description",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn description(&self, ctx: &Context<'_>) -> Result<Option<Revision>> {
         let db = get_db(ctx);
 
@@ -162,7 +219,15 @@ impl Task {
             .map(Revision::from))
     }
 
-    #[instrument(name = "Task.descriptionPreview", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.description_preview",
+        skip_all,
+        fields(
+            task.id = self.id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn description_preview(&self, ctx: &Context<'_>) -> Result<String> {
         let db = get_db(ctx);
 
@@ -181,7 +246,16 @@ impl Task {
             .join("\n"))
     }
 
-    #[instrument(name = "Task.revisions", level = "debug", skip_all, fields(task_id = self.id))]
+    #[instrument(
+        name = "Task.revisions",
+        skip_all,
+        fields(
+            task.id = self.id,
+            board.id = self.board_id,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn revisions(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
         let user = get_user(ctx);
         let db = get_db(ctx);

@@ -30,13 +30,23 @@ pub struct TimeTrackingEntry {
 
 #[ComplexObject]
 impl TimeTrackingEntry {
-    #[instrument(name = "TimeTrackingEntry.task", level = "debug", skip_all, fields(entry_id = self.id, task_id = ?self.task_id))]
+    #[instrument(
+        name = "TimeTrackingEntry.task",
+        skip_all,
+        fields(
+            entry.id = %self.id,
+            task.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn task(&self, ctx: &Context<'_>) -> Result<Option<Task>> {
         let db = get_db(ctx);
 
         let Some(task_id) = self.task_id else {
             return Ok(None);
         };
+        tracing::Span::current().record("task.id", tracing::field::display(task_id));
 
         let task = models::task::Entity::find_by_id(task_id)
             .require_one(db)
@@ -46,13 +56,23 @@ impl TimeTrackingEntry {
         Ok(Some(Task::from(task)))
     }
 
-    #[instrument(name = "TimeTrackingEntry.user", level = "debug", skip_all, fields(entry_id = self.id, target_user_id = ?self.user_id))]
+    #[instrument(
+        name = "TimeTrackingEntry.user",
+        skip_all,
+        fields(
+            entry.id = %self.id,
+            target_user.id = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
         let db = get_db(ctx);
 
         let Some(user_id) = self.user_id else {
             return Ok(None);
         };
+        tracing::Span::current().record("target_user.id", tracing::field::display(user_id));
 
         let user = models::user::Entity::find_by_id(user_id)
             .require_one(db)

@@ -35,7 +35,16 @@ impl From<models::board::Model> for Board {
 
 #[ComplexObject]
 impl Board {
-    #[instrument(name = "Board.tasks", level = "debug", skip_all, fields(board_id = self.id))]
+    #[instrument(
+        name = "Board.tasks",
+        skip_all,
+        fields(
+            board.id = self.id,
+            db.response.returned_rows = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn tasks(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
         let db = get_db(ctx);
 
@@ -45,10 +54,21 @@ impl Board {
             .await
             .map_err(db_err)?;
 
+        tracing::Span::current().record("db.response.returned_rows", tasks.len());
+
         Ok(vec_map(tasks))
     }
 
-    #[instrument(name = "Board.access", level = "debug", skip_all, fields(board_id = self.id))]
+    #[instrument(
+        name = "Board.access",
+        skip_all,
+        fields(
+            board.id = self.id,
+            db.response.returned_rows = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn access(&self, ctx: &Context<'_>) -> Result<Vec<BoardAccess>> {
         let db = get_db(ctx);
 
@@ -58,10 +78,21 @@ impl Board {
             .await
             .map_err(db_err)?;
 
+        tracing::Span::current().record("db.response.returned_rows", access.len());
+
         Ok(vec_map(access))
     }
 
-    #[instrument(name = "Board.task_status", level = "debug", skip_all, fields(board_id = self.id))]
+    #[instrument(
+        name = "Board.task_status",
+        skip_all,
+        fields(
+            board.id = self.id,
+            db.response.returned_rows = tracing::field::Empty,
+            error.type = tracing::field::Empty,
+            otel.status_code = tracing::field::Empty,
+        )
+    )]
     async fn task_status(&self, ctx: &Context<'_>) -> Result<Vec<BoardTaskStatus>> {
         let db = get_db(ctx);
 
@@ -71,6 +102,8 @@ impl Board {
             .all(db)
             .await
             .map_err(db_err)?;
+
+        tracing::Span::current().record("db.response.returned_rows", task_status.len());
 
         Ok(vec_map(task_status))
     }

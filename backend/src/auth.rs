@@ -29,8 +29,8 @@ use tracing::{Span, field, instrument};
 use uuid::Uuid;
 
 use crate::{
-    AuthErrorType, ISSUED_AT_KEY, Origin, ServerErrorType, auth_error, auth_error_with,
-    internal_server_error, models,
+    AuthErrorType, ISSUED_AT_KEY, Origin, ServerErrorType, auth_error_with, internal_server_error,
+    models, reject,
 };
 
 // All of this is arbitrary, it is just so the server doesn't crash if someone tries to DOS it.
@@ -50,7 +50,15 @@ fn insert_state<S>(map: &mut HashMap<Uuid, (Instant, S)>, key: Uuid, state: S) -
     if map.len() >= MAX_STATES {
         sweep(map);
         if map.len() >= MAX_STATES {
-            tracing::warn!("webauthn state map full, rejecting, someone is DOSing you");
+            let span = Span::current();
+            span.record("error.type", "TOO_BUSY");
+            span.record("otel.status_code", "ERROR");
+            span.record("otel.status_description", "TOO_BUSY");
+            tracing::warn!(
+                error.type = "TOO_BUSY",
+                entries = map.len(),
+                "webauthn state map full"
+            );
             return Err(actix_web::error::ErrorServiceUnavailable("TOO_BUSY"));
         }
     }
@@ -58,7 +66,22 @@ fn insert_state<S>(map: &mut HashMap<Uuid, (Instant, S)>, key: Uuid, state: S) -
     Ok(())
 }
 
-#[instrument(skip_all)]
+fn verification_failed<E: std::error::Error>(err: E) -> actix_web::Error {
+    let span = Span::current();
+    span.record("auth.outcome", "rejected");
+    span.record("auth.rejection_reason", "verification_failed");
+    auth_error_with(err, AuthErrorType::VerificationFailed)
+}
+
+#[instrument(
+    name = "auth.login_start",
+    skip_all,
+    fields(
+        error.type = field::Empty,
+        otel.status_code = field::Empty,
+        otel.status_description = field::Empty,
+    )
+)]
 pub async fn login_start(
     session: Session,
     rp: Data<Rp>,
@@ -78,7 +101,18 @@ pub async fn login_start(
     Ok(Json(ar))
 }
 
-#[instrument(skip_all, fields(user_id = field::Empty))]
+#[instrument(
+    name = "auth.login_finish",
+    skip_all,
+    fields(
+        user.id = field::Empty,
+        auth.outcome = field::Empty,
+        auth.rejection_reason = field::Empty,
+        error.type = field::Empty,
+        otel.status_code = field::Empty,
+        otel.status_description = field::Empty,
+    )
+)]
 pub async fn login_finish(
     session: Session,
     response: Json<AuthenticationResponse>,
@@ -87,7 +121,7 @@ pub async fn login_finish(
 ) -> Result<HttpResponse> {
     let serialized_state = session
         .remove("webauthn_auth_state")
-        .ok_or_else(|| auth_error(AuthErrorType::NoState))?;
+        .ok_or_else(|| reject("no_state_in_session", AuthErrorType::NoState))?;
 
     let random: Uuid = serde_json::from_str(&serialized_state)
         .map_err(|err| internal_server_error(err, ServerErrorType::Corrupted))?;
@@ -103,9 +137,9 @@ pub async fn login_finish(
         .one(&*db)
         .await
         .map_err(|err| internal_server_error(err, ServerErrorType::Database))?
-        .ok_or_else(|| auth_error(AuthErrorType::NoUser))?;
+        .ok_or_else(|| reject("unknown_passkey_or_disabled_user", AuthErrorType::NoUser))?;
 
-    Span::current().record("user_id", field::display(passkey.user_id));
+    Span::current().record("user.id", field::display(passkey.user_id));
 
     let cred = serde_json::from_value::<Credential>(passkey.passkey)
         .map(SimpleCredential::from)
@@ -115,14 +149,13 @@ pub async fn login_finish(
         .lock()
         .await
         .remove(&random)
-        .ok_or_else(|| auth_error(AuthErrorType::NoState))?;
+        .ok_or_else(|| reject("state_not_found", AuthErrorType::NoState))?;
 
     if created.elapsed() > STATE_TTL {
-        return Err(auth_error(AuthErrorType::NoState));
+        return Err(reject("state_expired", AuthErrorType::NoState));
     }
 
-    verify_authentication(response.into_inner(), state, &[cred])
-        .map_err(|err| auth_error_with(err, AuthErrorType::VerificationFailed))?;
+    verify_authentication(response.into_inner(), state, &[cred]).map_err(verification_failed)?;
 
     // TODO: update counter?
 
@@ -133,12 +166,20 @@ pub async fn login_finish(
         .insert("user_id", passkey.user_id)
         .map_err(|err| internal_server_error(err, ServerErrorType::Unreachable))?;
 
+    Span::current().record("auth.outcome", "allowed");
+    tracing::info!("login succeeded");
+
     Ok(HttpResponse::NoContent().finish())
 }
 
-#[instrument(skip_all)]
+#[instrument(name = "auth.logout", skip_all, fields(user.id = field::Empty))]
 pub async fn logout(session: Session) -> HttpResponse {
+    if let Ok(Some(user_id)) = session.get::<Uuid>("user_id") {
+        Span::current().record("user.id", field::display(user_id));
+    }
+
     session.purge();
+    tracing::info!("session purged");
 
     HttpResponse::NoContent().finish()
 }
@@ -149,7 +190,18 @@ pub struct RegisterStartRequest {
     name: String,
 }
 
-#[instrument(skip_all, fields(user_id = field::Empty))]
+#[instrument(
+    name = "auth.register_start",
+    skip_all,
+    fields(
+        user.id = field::Empty,
+        auth.outcome = field::Empty,
+        auth.rejection_reason = field::Empty,
+        error.type = field::Empty,
+        otel.status_code = field::Empty,
+        otel.status_description = field::Empty,
+    )
+)]
 pub async fn register_start(
     session: Session,
     body: Json<RegisterStartRequest>,
@@ -167,9 +219,9 @@ pub async fn register_start(
         .one(&*db)
         .await
         .map_err(|err| internal_server_error(err, ServerErrorType::Database))?
-        .ok_or_else(|| auth_error(AuthErrorType::NoInvite))?;
+        .ok_or_else(|| reject("invalid_invite", AuthErrorType::NoInvite))?;
 
-    Span::current().record("user_id", field::display(user.id));
+    Span::current().record("user.id", field::display(user.id));
 
     let (rr, state) = simple_webauthn::start_registration(
         (*rp.into_inner()).clone(),
@@ -187,10 +239,23 @@ pub async fn register_start(
         .insert("webauthn_reg_state", &(random, body.invite, user.id))
         .map_err(|err| internal_server_error(err, ServerErrorType::Unreachable))?;
 
+    Span::current().record("auth.outcome", "allowed");
+
     Ok(Json(rr))
 }
 
-#[instrument(skip_all, fields(user_id = field::Empty))]
+#[instrument(
+    name = "auth.register_finish",
+    skip_all,
+    fields(
+        user.id = field::Empty,
+        auth.outcome = field::Empty,
+        auth.rejection_reason = field::Empty,
+        error.type = field::Empty,
+        otel.status_code = field::Empty,
+        otel.status_description = field::Empty,
+    )
+)]
 pub async fn register_finish(
     session: Session,
     response: Json<RegistrationResponse>,
@@ -199,26 +264,26 @@ pub async fn register_finish(
 ) -> Result<HttpResponse> {
     let serialized_state = session
         .remove("webauthn_reg_state")
-        .ok_or_else(|| auth_error(AuthErrorType::NoState))?;
+        .ok_or_else(|| reject("no_state_in_session", AuthErrorType::NoState))?;
 
     let (random, invite, user_id): (Uuid, String, Uuid) =
         serde_json::from_str(&serialized_state)
             .map_err(|err| internal_server_error(err, ServerErrorType::Corrupted))?;
 
+    Span::current().record("user.id", field::display(user_id));
+
     let (created, state) = reg
         .lock()
         .await
         .remove(&random)
-        .ok_or_else(|| auth_error(AuthErrorType::NoState))?;
+        .ok_or_else(|| reject("state_not_found", AuthErrorType::NoState))?;
 
     if created.elapsed() > STATE_TTL {
-        return Err(auth_error(AuthErrorType::NoState));
+        return Err(reject("state_expired", AuthErrorType::NoState));
     }
 
-    Span::current().record("user_id", field::display(user_id));
-
-    let credential = verify_registration(response.into_inner(), state)
-        .map_err(|err| auth_error_with(err, AuthErrorType::VerificationFailed))?;
+    let credential =
+        verify_registration(response.into_inner(), state).map_err(verification_failed)?;
 
     let passkey = models::passkey::ActiveModel {
         id: Set(credential.id().to_vec()),
@@ -246,7 +311,7 @@ pub async fn register_finish(
 
     if result.rows_affected == 0 {
         // The invite does not exist.
-        return Err(auth_error(AuthErrorType::NoInvite));
+        return Err(reject("invite_invalid", AuthErrorType::NoInvite));
     }
 
     tx.commit()
@@ -259,6 +324,9 @@ pub async fn register_finish(
     session
         .insert("user_id", user_id)
         .map_err(|err| internal_server_error(err, ServerErrorType::Unreachable))?;
+
+    Span::current().record("auth.outcome", "allowed");
+    tracing::info!("passkey registered");
 
     Ok(HttpResponse::NoContent().finish())
 }
