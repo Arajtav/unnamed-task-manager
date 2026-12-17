@@ -9,6 +9,7 @@ use async_graphql::{Context, EmptySubscription, Error, ErrorExtensions, Schema};
 mod models;
 mod mutation;
 mod query;
+mod validators;
 
 pub use mutation::MutationRoot;
 pub use query::QueryRoot;

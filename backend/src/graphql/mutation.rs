@@ -1,10 +1,11 @@
+use super::validators;
 use async_graphql::{Context, InputObject, MaybeUndefined, Object, Result};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
-    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, IntoActiveModel, ModelTrait,
-    QueryFilter, QueryOrder, SqlErr, Statement, TransactionTrait,
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel, ModelTrait, QueryFilter,
+    QueryOrder, SqlErr, Statement, TransactionTrait,
     sea_query::Expr,
 };
 use tracing::instrument;
@@ -17,25 +18,6 @@ use crate::{
     },
     models::{self, user::new_invite},
 };
-
-fn normalize_label(raw: &str) -> Result<String> {
-    let name = raw.trim();
-    if name.is_empty() || name.chars().count() > 64 {
-        return Err(coded("Invalid label", "INVALID_LABEL"));
-    }
-    Ok(name.to_lowercase())
-}
-
-fn normalize_handle(raw: &str) -> String {
-    raw.to_lowercase()
-}
-
-fn normalize_assignees(raw: Vec<String>) -> Vec<String> {
-    raw.into_iter()
-        .map(|e| e.trim().to_owned())
-        .filter(|e| !e.is_empty())
-        .collect()
-}
 
 fn ensure_not_archived(board: &models::board::Model) -> Result<()> {
     if board.archived_at.is_some() {
@@ -53,6 +35,18 @@ async fn ensure_board_writable(db: &impl ConnectionTrait, board_id: i32) -> Resu
         .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
 
     ensure_not_archived(&board)
+}
+
+async fn ensure_status_exists(db: &impl ConnectionTrait, board_id: i32, name: &str) -> Result<()> {
+    models::board_task_status::Entity::find()
+        .filter(models::board_task_status::Column::BoardId.eq(board_id))
+        .filter(models::board_task_status::Column::Name.eq(name))
+        .one(db)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| coded("Board status not found", "BOARD_STATUS_NOT_FOUND"))?;
+
+    Ok(())
 }
 
 async fn insert_labels(tx: &impl ConnectionTrait, task_id: i32, labels: Vec<String>) -> Result<()> {
@@ -144,12 +138,6 @@ async fn insert_emails(
         ));
     }
 
-    if let DbErr::Custom(msg) = &err
-        && msg == "invalid RFC 5322 email address"
-    {
-        return Err(coded("Invalid email address", "INVALID_EMAIL"));
-    }
-
     Err(db_err(err))
 }
 
@@ -185,29 +173,32 @@ async fn latest_description(db: &impl ConnectionTrait, task_id: i32) -> Result<O
 
 #[derive(InputObject)]
 pub struct UpdateTaskInput {
+    #[graphql(validator(custom = "validators::Title"))]
     pub title: Option<String>,
+    #[graphql(validator(custom = "validators::Description"))]
     pub description: Option<String>,
     pub status: Option<String>,
     pub is_archived: Option<bool>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, custom = "validators::Label"))]
     pub add_labels: Vec<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, custom = "validators::Label"))]
     pub remove_labels: Vec<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, email))]
     pub add_assignees: Vec<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, email))]
     pub remove_assignees: Vec<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(custom = "validators::Priority"))]
     pub priority: Option<i32>,
     pub estimated_time: MaybeUndefined<u32>,
 }
 
 #[derive(InputObject)]
 pub struct UpdateUserInput {
+    #[graphql(validator(custom = "validators::Handle"))]
     pub handle: MaybeUndefined<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, email))]
     pub delete_emails: Vec<String>,
-    #[graphql(default)]
+    #[graphql(default, validator(list, email))]
     pub add_emails: Vec<String>,
     pub is_disabled: Option<bool>,
 }
@@ -229,8 +220,8 @@ impl MutationRoot {
     async fn create_user(
         &self,
         ctx: &Context<'_>,
-        #[graphql(default)] emails: Vec<String>,
-        #[graphql(default)] handle: Option<String>,
+        #[graphql(default, validator(list, email))] emails: Vec<String>,
+        #[graphql(default, validator(custom = "validators::Handle"))] handle: Option<String>,
     ) -> Result<User> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -242,7 +233,7 @@ impl MutationRoot {
         let tx = db.begin().await.map_err(db_err)?;
 
         let user = models::user::ActiveModel {
-            handle: handle.map_or(NotSet, |h| Set(Some(normalize_handle(&h)))),
+            handle: handle.map_or(NotSet, |h| Set(Some(h))),
             ..Default::default()
         };
 
@@ -298,8 +289,8 @@ impl MutationRoot {
         let is_admin = user.is_admin;
         let mut user = user.into_active_model();
 
-        user.handle = match &input.handle {
-            MaybeUndefined::Value(handle) => Set(Some(normalize_handle(handle))),
+        user.handle = match input.handle {
+            MaybeUndefined::Value(handle) => Set(Some(handle)),
             MaybeUndefined::Null => Set(None),
             MaybeUndefined::Undefined => NotSet,
         };
@@ -345,7 +336,11 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
-    async fn create_board(&self, ctx: &Context<'_>, name: String) -> Result<Board> {
+    async fn create_board(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(validator(custom = "validators::BoardName"))] name: String,
+    ) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
 
@@ -400,8 +395,8 @@ impl MutationRoot {
         &self,
         ctx: &Context<'_>,
         id: i32,
-        name: Option<String>,
-        is_archived: Option<bool>,
+        #[graphql(default, validator(custom = "validators::BoardName"))] name: Option<String>,
+        #[graphql(default)] is_archived: Option<bool>,
     ) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -466,26 +461,19 @@ impl MutationRoot {
         &self,
         ctx: &Context<'_>,
         board_id: i32,
-        title: String,
-        #[graphql(default)] description: Option<String>,
+        #[graphql(validator(custom = "validators::Title"))] title: String,
+        #[graphql(default, validator(custom = "validators::Description"))] description: Option<
+            String,
+        >,
         author: String,
         status: String,
-        #[graphql(default)] assignees: Vec<String>,
-        #[graphql(default)] labels: Vec<String>,
-        #[graphql(default)] priority: i32,
+        #[graphql(default, validator(list, email))] assignees: Vec<String>,
+        #[graphql(default, validator(list, custom = "validators::Label"))] labels: Vec<String>,
+        #[graphql(default, validator(custom = "validators::Priority"))] priority: i32,
         #[graphql(default)] estimated_time: Option<u32>,
     ) -> Result<Task> {
         let db = get_db(ctx);
         let user = get_user(ctx);
-
-        if !(-3..=3).contains(&priority) {
-            return Err(coded("Invalid priority", "INVALID_PRIORITY"));
-        }
-
-        let labels = labels
-            .iter()
-            .map(|l| normalize_label(l))
-            .collect::<Result<Vec<_>>>()?;
 
         let tx = db.begin().await.map_err(db_err)?;
 
@@ -498,6 +486,7 @@ impl MutationRoot {
         }
 
         ensure_board_writable(&tx, board_id).await?;
+        ensure_status_exists(&tx, board_id, &status).await?;
 
         models::email::Entity::find_by_id(&author)
             .filter(models::email::Column::UserId.eq(user.id))
@@ -529,7 +518,7 @@ impl MutationRoot {
         })?;
 
         insert_labels(&tx, task.id, labels).await?;
-        insert_assignees(&tx, task.id, normalize_assignees(assignees)).await?;
+        insert_assignees(&tx, task.id, assignees).await?;
 
         if let Some(description) = description.filter(|d| !d.is_empty()) {
             insert_revision(&tx, task.id, user.id, description).await?;
@@ -559,18 +548,6 @@ impl MutationRoot {
     ) -> Result<Task> {
         let db = get_db(ctx);
         let user = get_user(ctx);
-
-        let add_labels = input
-            .add_labels
-            .iter()
-            .map(|l| normalize_label(l))
-            .collect::<Result<Vec<_>>>()?;
-
-        let remove_labels = input
-            .remove_labels
-            .iter()
-            .map(|l| normalize_label(l))
-            .collect::<Result<Vec<_>>>()?;
 
         let tx = db.begin().await.map_err(db_err)?;
 
@@ -611,14 +588,11 @@ impl MutationRoot {
         }
 
         if let Some(status) = input.status {
+            ensure_status_exists(&tx, task.board_id.as_ref().to_owned(), &status).await?;
             task.status = Set(status);
         }
 
         if let Some(priority) = input.priority {
-            if !(-3..=3).contains(&priority) {
-                return Err(coded("Invalid priority", "INVALID_PRIORITY"));
-            }
-
             task.priority = Set(priority);
         }
 
@@ -644,10 +618,10 @@ impl MutationRoot {
             }
         })?;
 
-        if !remove_labels.is_empty() {
+        if !input.remove_labels.is_empty() {
             models::task_label::Entity::delete_many()
                 .filter(models::task_label::Column::TaskId.eq(id))
-                .filter(models::task_label::Column::Name.is_in(remove_labels))
+                .filter(models::task_label::Column::Name.is_in(input.remove_labels))
                 .exec(&tx)
                 .await
                 .map_err(db_err)?;
@@ -662,8 +636,8 @@ impl MutationRoot {
                 .map_err(db_err)?;
         }
 
-        insert_labels(&tx, id, add_labels).await?;
-        insert_assignees(&tx, id, normalize_assignees(input.add_assignees)).await?;
+        insert_labels(&tx, id, input.add_labels).await?;
+        insert_assignees(&tx, id, input.add_assignees).await?;
 
         tx.commit().await.map_err(db_err)?;
 
@@ -712,6 +686,12 @@ impl MutationRoot {
         if board.archived_at.is_some() && !user.is_admin {
             return Err(forbidden());
         }
+
+        models::user::Entity::find_by_id(user_id)
+            .one(&tx)
+            .await
+            .map_err(db_err)?
+            .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?;
 
         let target = models::board_access::Entity::find_by_id((board_id, user_id))
             .one(&tx)
@@ -874,9 +854,9 @@ impl MutationRoot {
         &self,
         ctx: &Context<'_>,
         board_id: i32,
-        name: String,
-        color: String,
-        priority: f32,
+        #[graphql(validator(custom = "validators::Status"))] name: String,
+        #[graphql(validator(custom = "validators::Color"))] color: String,
+        #[graphql(validator(custom = "validators::FiniteF32"))] priority: f32,
     ) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -935,10 +915,14 @@ impl MutationRoot {
         ctx: &Context<'_>,
         board_id: i32,
         name: String,
-        new_name: Option<String>,
-        color: Option<String>,
-        priority: Option<f32>,
+        #[graphql(validator(custom = "validators::Status"))] new_name: Option<String>,
+        #[graphql(validator(custom = "validators::Color"))] color: Option<String>,
+        #[graphql(validator(custom = "validators::FiniteF32"))] priority: Option<f32>,
     ) -> Result<Board> {
+        if new_name.is_none() && color.is_none() && priority.is_none() {
+            return Err(coded("Nothing to update", "NOTHING_TO_UPDATE"));
+        }
+
         let db = get_db(ctx);
         let user = get_user(ctx);
 
@@ -1015,7 +999,7 @@ impl MutationRoot {
         task_id: i32,
         started_at: DateTime<Utc>,
         finished_at: DateTime<Utc>,
-        description: String,
+        #[graphql(validator(custom = "validators::ShortDescription"))] description: String,
     ) -> Result<TimeTrackingEntry> {
         if finished_at < started_at {
             return Err(coded("Finished before started", "FINISH_BEFORE_START"));
@@ -1074,7 +1058,9 @@ impl MutationRoot {
         id: i32,
         #[graphql(default)] started_at: Option<DateTime<Utc>>,
         #[graphql(default)] finished_at: Option<DateTime<Utc>>,
-        #[graphql(default)] description: Option<String>,
+        #[graphql(default, validator(custom = "validators::ShortDescription"))] description: Option<
+            String,
+        >,
     ) -> Result<TimeTrackingEntry> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -1335,6 +1321,3 @@ impl MutationRoot {
         Ok(Task::from(task))
     }
 }
-
-// TODO: user probably should not be able to edit time entries older than idk a month?
-// TODO: user probably should not be able to edit time entries for tasks that they don't have access to anymore.

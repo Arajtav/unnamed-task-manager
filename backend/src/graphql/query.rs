@@ -161,8 +161,8 @@ impl QueryRoot {
         name = "Query.time_entries",
         skip_all,
         fields(
-            filter.since = since.map(tracing::field::display),
-            filter.to = to.map(tracing::field::display),
+            filter.from = from_date.map(tracing::field::display),
+            filter.to = to_date.map(tracing::field::display),
             target_user.id = user_id.map(tracing::field::display),
             task.id = task_id,
             error.type = tracing::field::Empty,
@@ -172,22 +172,31 @@ impl QueryRoot {
     async fn time_entries(
         &self,
         ctx: &Context<'_>,
-        #[graphql(default)] since: Option<DateTime<Utc>>,
-        #[graphql(default)] to: Option<DateTime<Utc>>,
+        #[graphql(default)] from_date: Option<DateTime<Utc>>,
+        #[graphql(default)] to_date: Option<DateTime<Utc>>,
         #[graphql(default)] user_id: Option<Uuid>,
         #[graphql(default)] task_id: Option<i32>,
     ) -> Result<Vec<TimeTrackingEntry>> {
+        if let (Some(from), Some(to)) = (from_date, to_date)
+            && from >= to
+        {
+            return Err(coded(
+                "Start date must be earlier than end date",
+                "INVALID_DATE_RANGE",
+            ));
+        }
+
         let db = get_db(ctx);
         let user = get_user(ctx);
 
         let mut query = models::time_tracking::Entity::find();
 
-        if let Some(since) = since {
-            query = query.filter(models::time_tracking::Column::FinishedAt.gte(since));
+        if let Some(from_date) = from_date {
+            query = query.filter(models::time_tracking::Column::FinishedAt.gte(from_date));
         }
 
-        if let Some(to) = to {
-            query = query.filter(models::time_tracking::Column::StartedAt.lte(to));
+        if let Some(to_date) = to_date {
+            query = query.filter(models::time_tracking::Column::StartedAt.lte(to_date));
         }
 
         if !user.is_admin {
@@ -245,6 +254,13 @@ impl QueryRoot {
         timezone: Option<String>,
     ) -> Result<TimeSeries> {
         // I hate whoever invented time.
+        if from_date >= to_date {
+            return Err(coded(
+                "Start date must be earlier than end date",
+                "INVALID_DATE_RANGE",
+            ));
+        }
+
         fn local_midnight(tz: Tz, date: NaiveDate) -> DateTime<Utc> {
             let mut naive = date.and_hms_opt(0, 0, 0).unwrap();
             loop {
