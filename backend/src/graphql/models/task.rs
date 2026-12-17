@@ -207,6 +207,12 @@ impl Task {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(derived(
+        owned,
+        name = "description_preview",
+        into = "String",
+        with = "description_preview"
+    ))]
     async fn description(&self, ctx: &Context<'_>) -> Result<Option<Revision>> {
         let db = get_db(ctx);
 
@@ -217,33 +223,6 @@ impl Task {
             .await
             .map_err(db_err)?
             .map(Revision::from))
-    }
-
-    #[instrument(
-        name = "Task.description_preview",
-        skip_all,
-        fields(
-            task.id = self.id,
-            error.type = tracing::field::Empty,
-            otel.status_code = tracing::field::Empty,
-        )
-    )]
-    async fn description_preview(&self, ctx: &Context<'_>) -> Result<String> {
-        let db = get_db(ctx);
-
-        Ok(models::revision::Entity::find()
-            .filter(models::revision::Column::TaskId.eq(self.id))
-            .order_by_desc(models::revision::Column::UpdatedAt)
-            .one(db)
-            .await
-            .map_err(db_err)?
-            .map_or_default(|t| t.description)
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty())
-            .take(2)
-            .collect::<Vec<&str>>()
-            .join("\n"))
     }
 
     #[instrument(
@@ -280,6 +259,17 @@ impl Task {
                 .map_err(db_err)?,
         ))
     }
+}
+
+fn description_preview(value: Option<Revision>) -> String {
+    value
+        .map_or_default(|revision| revision.content)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 impl From<models::task_label::Model> for String {
