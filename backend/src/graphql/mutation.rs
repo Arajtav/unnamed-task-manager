@@ -187,7 +187,7 @@ pub struct UpdateTaskInput {
     pub add_assignees: Vec<String>,
     #[graphql(default, validator(list, email))]
     pub remove_assignees: Vec<String>,
-    #[graphql(default, validator(custom = "validators::Priority"))]
+    #[graphql(validator(custom = "validators::Priority"))]
     pub priority: Option<i32>,
     pub estimated_time: MaybeUndefined<u32>,
 }
@@ -201,6 +201,32 @@ pub struct UpdateUserInput {
     #[graphql(default, validator(list, email))]
     pub add_emails: Vec<String>,
     pub is_disabled: Option<bool>,
+}
+
+#[derive(InputObject)]
+pub struct UpdateBoardInput {
+    #[graphql(default, validator(custom = "validators::BoardName"))]
+    name: Option<String>,
+    #[graphql(default)]
+    is_archived: Option<bool>,
+}
+
+#[derive(InputObject)]
+pub struct UpdateTaskStatusInput {
+    #[graphql(validator(custom = "validators::Status"))]
+    name: Option<String>,
+    #[graphql(validator(custom = "validators::Color"))]
+    color: Option<String>,
+    #[graphql(validator(custom = "validators::FiniteF32"))]
+    priority: Option<f32>,
+}
+
+#[derive(InputObject)]
+pub struct UpdateTimeTrackingEntryInput {
+    started_at: Option<DateTime<Utc>>,
+    finished_at: Option<DateTime<Utc>>,
+    #[graphql(validator(custom = "validators::ShortDescription"))]
+    description: Option<String>,
 }
 
 #[derive(Default)]
@@ -386,7 +412,7 @@ impl MutationRoot {
         skip_all,
         fields(
             board.id = id,
-            board.set_archived = is_archived,
+            board.set_archived = input.is_archived,
             error.type = tracing::field::Empty,
             otel.status_code = tracing::field::Empty,
         )
@@ -395,8 +421,7 @@ impl MutationRoot {
         &self,
         ctx: &Context<'_>,
         id: i32,
-        #[graphql(default, validator(custom = "validators::BoardName"))] name: Option<String>,
-        #[graphql(default)] is_archived: Option<bool>,
+        input: UpdateBoardInput,
     ) -> Result<Board> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -411,7 +436,7 @@ impl MutationRoot {
                 return Err(forbidden());
             }
 
-            if is_archived.is_some() {
+            if input.is_archived.is_some() {
                 return Err(forbidden());
             }
         }
@@ -428,11 +453,11 @@ impl MutationRoot {
 
         let mut board = board.into_active_model();
 
-        if let Some(name) = name {
+        if let Some(name) = input.name {
             board.name = Set(name);
         }
 
-        if let Some(is_archived) = is_archived {
+        if let Some(is_archived) = input.is_archived {
             board.archived_at = Set(if is_archived { Some(Utc::now()) } else { None });
         }
 
@@ -462,15 +487,13 @@ impl MutationRoot {
         ctx: &Context<'_>,
         board_id: i32,
         #[graphql(validator(custom = "validators::Title"))] title: String,
-        #[graphql(default, validator(custom = "validators::Description"))] description: Option<
-            String,
-        >,
+        #[graphql(validator(custom = "validators::Description"))] description: Option<String>,
         author: String,
         status: String,
         #[graphql(default, validator(list, email))] assignees: Vec<String>,
         #[graphql(default, validator(list, custom = "validators::Label"))] labels: Vec<String>,
         #[graphql(default, validator(custom = "validators::Priority"))] priority: i32,
-        #[graphql(default)] estimated_time: Option<u32>,
+        estimated_time: Option<u32>,
     ) -> Result<Task> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -915,11 +938,9 @@ impl MutationRoot {
         ctx: &Context<'_>,
         board_id: i32,
         name: String,
-        #[graphql(validator(custom = "validators::Status"))] new_name: Option<String>,
-        #[graphql(validator(custom = "validators::Color"))] color: Option<String>,
-        #[graphql(validator(custom = "validators::FiniteF32"))] priority: Option<f32>,
+        input: UpdateTaskStatusInput,
     ) -> Result<Board> {
-        if new_name.is_none() && color.is_none() && priority.is_none() {
+        if input.name.is_none() && input.color.is_none() && input.priority.is_none() {
             return Err(coded("Nothing to update", "NOTHING_TO_UPDATE"));
         }
 
@@ -950,18 +971,18 @@ impl MutationRoot {
             .filter(models::board_task_status::Column::BoardId.eq(board_id))
             .filter(models::board_task_status::Column::Name.eq(&name));
 
-        if let Some(new_name) = new_name {
+        if let Some(new_name) = input.name {
             update = update.col_expr(
                 models::board_task_status::Column::Name,
                 Expr::value(new_name),
             );
         }
 
-        if let Some(color) = color {
+        if let Some(color) = input.color {
             update = update.col_expr(models::board_task_status::Column::Color, Expr::value(color));
         }
 
-        if let Some(priority) = priority {
+        if let Some(priority) = input.priority {
             update = update.col_expr(
                 models::board_task_status::Column::Priority,
                 Expr::value(priority),
@@ -1056,11 +1077,7 @@ impl MutationRoot {
         &self,
         ctx: &Context<'_>,
         id: i32,
-        #[graphql(default)] started_at: Option<DateTime<Utc>>,
-        #[graphql(default)] finished_at: Option<DateTime<Utc>>,
-        #[graphql(default, validator(custom = "validators::ShortDescription"))] description: Option<
-            String,
-        >,
+        input: UpdateTimeTrackingEntryInput,
     ) -> Result<TimeTrackingEntry> {
         let db = get_db(ctx);
         let user = get_user(ctx);
@@ -1086,8 +1103,8 @@ impl MutationRoot {
             ensure_board_writable(db, task.board_id).await?;
         }
 
-        let final_started_at = started_at.unwrap_or(entry.started_at);
-        let final_finished_at = finished_at.unwrap_or(entry.finished_at);
+        let final_started_at = input.started_at.unwrap_or(entry.started_at);
+        let final_finished_at = input.finished_at.unwrap_or(entry.finished_at);
 
         if final_finished_at < final_started_at {
             return Err(coded("Finished before started", "FINISH_BEFORE_START"));
@@ -1095,15 +1112,15 @@ impl MutationRoot {
 
         let mut entry = entry.into_active_model();
 
-        if let Some(started_at) = started_at {
+        if let Some(started_at) = input.started_at {
             entry.started_at = Set(started_at);
         }
 
-        if let Some(finished_at) = finished_at {
+        if let Some(finished_at) = input.finished_at {
             entry.finished_at = Set(finished_at);
         }
 
-        if let Some(description) = description {
+        if let Some(description) = input.description {
             entry.description = Set(description);
         }
 

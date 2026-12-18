@@ -17,13 +17,13 @@ export default function BoardArchived() {
             updateBoard: { archivedAt: string | null };
         }>(
             `
-                mutation UpdateBoard($id: Int!, $isArchived: Boolean) {
-                    updateBoard(id: $id, isArchived: $isArchived) {
+                mutation UpdateBoard($id: Int!, $input: UpdateBoardInput!) {
+                    updateBoard(id: $id, input: $input) {
                         archivedAt
                     }
                 }
             `,
-            { id: board.id, isArchived }
+            { id: board.id, input: { isArchived } }
         );
 
         setPending(false);

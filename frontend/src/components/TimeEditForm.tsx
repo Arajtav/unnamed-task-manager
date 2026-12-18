@@ -229,16 +229,9 @@ export default function TimeEditForm(props: {
                 gql`
                     mutation UpdateTimeTrackingEntry(
                         $id: Int!
-                        $startedAt: DateTime
-                        $finishedAt: DateTime
-                        $description: String
+                        $input: UpdateTimeTrackingEntryInput!
                     ) {
-                        updateTimeTrackingEntry(
-                            id: $id
-                            startedAt: $startedAt
-                            finishedAt: $finishedAt
-                            description: $description
-                        ) {
+                        updateTimeTrackingEntry(id: $id, input: $input) {
                             id
                             startedAt
                             finishedAt
@@ -258,7 +251,7 @@ export default function TimeEditForm(props: {
                 `,
                 {
                     id: edited.id,
-                    ...fields,
+                    input: fields,
                 }
             );
 

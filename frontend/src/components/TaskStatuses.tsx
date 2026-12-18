@@ -15,7 +15,7 @@ export default function TaskStatuses() {
     async function updateTaskStatus(
         name: string,
         changes: {
-            newName?: string;
+            name?: string;
             color?: string;
             priority?: number;
         }
@@ -29,17 +29,9 @@ export default function TaskStatuses() {
                 mutation UpdateTaskStatus(
                     $boardId: Int!
                     $name: String!
-                    $newName: String
-                    $color: String
-                    $priority: Float
+                    $input: UpdateTaskStatusInput!
                 ) {
-                    updateTaskStatus(
-                        boardId: $boardId
-                        name: $name
-                        newName: $newName
-                        color: $color
-                        priority: $priority
-                    ) {
+                    updateTaskStatus(boardId: $boardId, name: $name, input: $input) {
                         taskStatus {
                             name
                             priority
@@ -51,9 +43,7 @@ export default function TaskStatuses() {
             {
                 boardId: board.id,
                 name,
-                newName: changes.newName,
-                color: changes.color,
-                priority: changes.priority,
+                input: changes,
             }
         );
 
@@ -225,14 +215,11 @@ export default function TaskStatuses() {
                                 <button
                                     class="btn btn-square btn-ghost"
                                     onClick={async () => {
-                                        const newName = prompt(
-                                            "New status name",
-                                            status.name
-                                        )?.trim();
+                                        const name = prompt("New status name", status.name)?.trim();
 
-                                        if (newName) {
+                                        if (name) {
                                             await updateTaskStatus(status.name, {
-                                                newName,
+                                                name,
                                             });
                                         }
                                     }}
