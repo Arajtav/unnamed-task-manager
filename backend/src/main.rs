@@ -19,15 +19,20 @@ use opentelemetry::trace::TracerProvider;
 use opentelemetry_otlp::{Protocol, SpanExporter, WithExportConfig};
 use opentelemetry_sdk::{Resource, trace::SdkTracerProvider};
 use sea_orm::{
-    ColumnTrait, ConnectOptions, Database, DatabaseConnection, EntityTrait, QueryFilter,
+    ColumnTrait, ConnectOptions, Database, DatabaseConnection, DatabaseTransaction, DbErr,
+    EntityTrait, QueryFilter, TransactionTrait,
 };
 use strum::Display;
+use tokio::sync::{RwLock, RwLockReadGuard};
 use tracing_actix_web::TracingLogger;
 use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 use uuid::Uuid;
 
 use crate::auth::{AuthStates, RegStates, SWEEP_INTERVAL};
-use crate::graphql::AppSchema;
+use crate::graphql::{
+    AppSchema,
+    loaders::{invalidate_loaders, register_loaders},
+};
 
 mod auth;
 mod graphql;
@@ -180,6 +185,35 @@ impl async_graphql::extensions::Extension for OtelGraphqlExtension {
     }
 }
 
+pub struct InvalidateLoadersGraphql;
+
+impl async_graphql::extensions::ExtensionFactory for InvalidateLoadersGraphql {
+    fn create(&self) -> Arc<dyn async_graphql::extensions::Extension> {
+        Arc::new(InvalidateLoadersGraphqlExtension)
+    }
+}
+
+struct InvalidateLoadersGraphqlExtension;
+
+#[async_trait::async_trait]
+impl async_graphql::extensions::Extension for InvalidateLoadersGraphqlExtension {
+    async fn resolve(
+        &self,
+        ctx: &async_graphql::extensions::ExtensionContext<'_>,
+        info: async_graphql::extensions::ResolveInfo<'_>,
+        next: async_graphql::extensions::NextResolve<'_>,
+    ) -> async_graphql::ServerResult<Option<async_graphql::Value>> {
+        let is_mutation_field = info.parent_type == "Mutation";
+        let result = next.run(ctx, info).await;
+
+        if is_mutation_field {
+            invalidate_loaders(ctx);
+        }
+
+        result
+    }
+}
+
 const DEFAULT_SESSION_TTL_SECS: i64 = 60 * 60 * 24;
 pub const ISSUED_AT_KEY: &str = "issued_at";
 
@@ -283,20 +317,61 @@ async fn graphql_panel() -> HttpResponse {
         )
 }
 
+// Cursed
+pub struct RequestTx(RwLock<Option<DatabaseTransaction>>);
+pub type TxGuard<'a> = RwLockReadGuard<'a, DatabaseTransaction>;
+
+impl RequestTx {
+    #[must_use]
+    pub fn new(tx: DatabaseTransaction) -> Self {
+        Self(RwLock::new(Some(tx)))
+    }
+
+    /// # Errors
+    /// Returns an error if the inner transaction has already been finished.
+    pub async fn get(&self) -> Result<TxGuard<'_>, DbErr> {
+        RwLockReadGuard::try_map(self.0.read().await, Option::as_ref)
+            .map_err(|_| DbErr::Custom("transaction already finished".into()))
+    }
+
+    /// # Errors
+    /// Returns a database error if the commit fails.
+    pub async fn finish(&self, commit: bool) -> Result<(), DbErr> {
+        match self.0.write().await.take() {
+            Some(tx) if commit => tx.commit().await,
+            _ => Ok(()),
+        }
+    }
+}
+
 async fn graphql(
     schema: actix_web::web::Data<AppSchema>,
+    db: ThinData<DatabaseConnection>,
     req: actix_web::HttpRequest,
     gql_req: GraphQLRequest,
-) -> GraphQLResponse {
+) -> actix_web::Result<GraphQLResponse> {
     let auth_user = req.extensions().get::<AuthUser>().cloned();
 
     let mut request = gql_req.into_inner();
+
+    let tx =
+        Arc::new(RequestTx::new(db.begin().await.map_err(|e| {
+            internal_server_error(e, ServerErrorType::Database)
+        })?));
 
     if let Some(user) = auth_user {
         request = request.data(user);
     }
 
-    schema.execute(request).await.into()
+    request = register_loaders(request.data(tx.clone()), &tx);
+
+    let response = schema.execute(request).await;
+
+    tx.finish(response.is_ok())
+        .await
+        .map_err(|e| internal_server_error(e, ServerErrorType::Database))?;
+
+    Ok(response.into())
 }
 
 #[derive(Clone)]

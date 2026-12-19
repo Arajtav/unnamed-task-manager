@@ -1,12 +1,8 @@
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
-use sea_orm::EntityTrait;
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::{
-    graphql::{db_err, get_db, models::user::User},
-    models,
-};
+use crate::graphql::{db_err, integrity_err, loaders, models::user::User};
 
 #[derive(SimpleObject)]
 #[graphql(complex)]
@@ -30,16 +26,16 @@ impl TaskUserTime {
         )
     )]
     pub async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
-        let db = get_db(ctx);
-
         let Some(user_id) = self.user_id else {
             return Ok(None);
         };
 
-        let user = models::user::Entity::find_by_id(user_id)
-            .require_one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+        let user = loader
+            .load_one(user_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .ok_or_else(|| integrity_err("user"))?;
 
         Ok(Some(User::from(user)))
     }

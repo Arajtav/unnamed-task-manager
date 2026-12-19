@@ -3,12 +3,14 @@
 #![allow(clippy::unused_async)]
 #![allow(clippy::too_many_lines)]
 
-use actix_web::web::ThinData;
+use std::{borrow::Borrow, sync::Arc};
+
 use async_graphql::{
     Context, EmptySubscription, Error, ErrorExtensions, QueryPathNode, QueryPathSegment, Schema,
 };
 
 mod guards;
+pub mod loaders;
 mod models;
 mod mutation;
 mod query;
@@ -16,9 +18,8 @@ mod validators;
 
 pub use mutation::MutationRoot;
 pub use query::QueryRoot;
-use sea_orm::DatabaseConnection;
 
-use crate::AuthUser;
+use crate::{AuthUser, RequestTx, TxGuard};
 
 pub type AppSchema = Schema<QueryRoot, MutationRoot, EmptySubscription>;
 
@@ -26,8 +27,8 @@ pub fn get_user<'a>(ctx: &'a Context<'_>) -> &'a crate::models::user::Model {
     &ctx.data_unchecked::<AuthUser>().0
 }
 
-pub fn get_db<'a>(ctx: &'a Context<'_>) -> &'a DatabaseConnection {
-    &ctx.data_unchecked::<ThinData<DatabaseConnection>>().0
+pub async fn get_tx<'a>(ctx: &Context<'a>) -> TxGuard<'a> {
+    ctx.data_unchecked::<Arc<RequestTx>>().get().await.unwrap()
 }
 
 pub fn vec_map<T, U: From<T>>(a: Vec<T>) -> Vec<U> {
@@ -67,10 +68,19 @@ pub fn forbidden() -> Error {
 }
 
 #[allow(clippy::needless_pass_by_value)]
-pub fn db_err(err: sea_orm::DbErr) -> Error {
+pub fn db_err(err: impl Borrow<sea_orm::DbErr>) -> Error {
+    let err = err.borrow();
     let span = tracing::Span::current();
     span.record("error.type", "DATABASE");
     span.record("otel.status_code", "ERROR");
     tracing::error!(exception.message = %err, error.type = "DATABASE", "database query failed");
     coded("Database error", "DATABASE")
+}
+
+pub fn integrity_err(entity: &str) -> Error {
+    let span = tracing::Span::current();
+    span.record("error.type", "INTEGRITY");
+    span.record("otel.status_code", "ERROR");
+    tracing::error!(error.type = "INTEGRITY", entity, "referenced entity missing");
+    coded("Internal error", "INTEGRITY")
 }

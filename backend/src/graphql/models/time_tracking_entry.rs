@@ -1,13 +1,13 @@
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use chrono::{DateTime, Utc};
-use sea_orm::EntityTrait;
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::{
     graphql::{
-        db_err, get_db,
+        db_err,
         guards::{Role, TaskGuardAllowNone},
+        integrity_err, loaders,
         models::{task::Task, user::User},
     },
     models,
@@ -42,17 +42,17 @@ impl TimeTrackingEntry {
     )]
     #[graphql(guard = "TaskGuardAllowNone(Role::Normal, self.task_id)")]
     async fn task(&self, ctx: &Context<'_>) -> Result<Option<Task>> {
-        let db = get_db(ctx);
-
         let Some(task_id) = self.task_id else {
             return Ok(None);
         };
         tracing::Span::current().record("task.id", tracing::field::display(task_id));
 
-        let task = models::task::Entity::find_by_id(task_id)
-            .require_one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+        let task = loader
+            .load_one(task_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .ok_or_else(|| integrity_err("task"))?;
 
         Ok(Some(Task::from(task)))
     }
@@ -68,17 +68,17 @@ impl TimeTrackingEntry {
         )
     )]
     async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
-        let db = get_db(ctx);
-
         let Some(user_id) = self.user_id else {
             return Ok(None);
         };
         tracing::Span::current().record("target_user.id", tracing::field::display(user_id));
 
-        let user = models::user::Entity::find_by_id(user_id)
-            .require_one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+        let user = loader
+            .load_one(user_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .ok_or_else(|| integrity_err("user"))?;
 
         Ok(Some(User::from(user)))
     }

@@ -1,9 +1,8 @@
-use async_graphql::{self, ComplexObject, Context, Result, SimpleObject};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use async_graphql::{self, ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use tracing::instrument;
 
 use crate::{
-    graphql::{db_err, get_db, models::user::User},
+    graphql::{db_err, loaders, models::user::User},
     models,
 };
 
@@ -24,14 +23,8 @@ impl Email {
         )
     )]
     async fn user(&self, ctx: &Context<'_>) -> Result<Option<User>> {
-        let db = get_db(ctx);
-
-        let user = models::user::Entity::find()
-            .inner_join(models::email::Entity)
-            .filter(models::email::Column::Email.eq(&self.email))
-            .one(db)
-            .await
-            .map_err(db_err)?;
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserByEmail>>();
+        let user = loader.load_one(self.email.clone()).await.map_err(db_err)?;
 
         Ok(user.map(User::from))
     }

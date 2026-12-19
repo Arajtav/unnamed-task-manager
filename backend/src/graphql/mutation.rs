@@ -1,11 +1,11 @@
 use super::validators;
-use async_graphql::{Context, InputObject, MaybeUndefined, Object, Result};
+use async_graphql::{Context, InputObject, MaybeUndefined, Object, Result, dataloader::DataLoader};
 use chrono::{DateTime, Utc};
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IntoActiveModel, ModelTrait, QueryFilter,
-    QueryOrder, SqlErr, Statement, TransactionTrait,
+    SqlErr, Statement,
     sea_query::Expr,
 };
 use tracing::instrument;
@@ -13,33 +13,40 @@ use uuid::Uuid;
 
 use crate::{
     graphql::{
-        coded, coded_with, db_err, forbidden, get_db, get_user,
+        coded, coded_with, db_err, forbidden, get_tx, get_user,
         guards::{
-            ActiveBoardGuard, ActiveTaskGuard, AdminGuard, Role, SelfOrAdminGuard, TimeEntryGuard,
-            viewer_role,
+            ActiveBoardGuard, ActiveTaskGuard, AdminGuard, BoardGuard, Role, SelfOrAdminGuard,
+            TimeEntryGuard, viewer_role,
         },
+        loaders,
         models::{board::Board, task::Task, time_tracking_entry::TimeTrackingEntry, user::User},
     },
     models::{self, user::new_invite},
 };
 
-async fn ensure_status_exists(db: &impl ConnectionTrait, board_id: i32, name: &str) -> Result<()> {
-    models::board_task_status::Entity::find()
-        .filter(models::board_task_status::Column::BoardId.eq(board_id))
-        .filter(models::board_task_status::Column::Name.eq(name))
-        .one(db)
+async fn ensure_status_exists(ctx: &Context<'_>, board_id: i32, name: &str) -> Result<()> {
+    let loader = ctx.data_unchecked::<DataLoader<loaders::TaskStatusByBoard>>();
+    let exists = loader
+        .load_one(board_id)
         .await
         .map_err(db_err)?
-        .ok_or_else(|| coded("Board status not found", "BOARD_STATUS_NOT_FOUND"))?;
+        .unwrap_or_default()
+        .iter()
+        .any(|s| s.name == name);
 
-    Ok(())
+    if exists {
+        Ok(())
+    } else {
+        Err(coded("Board status not found", "BOARD_STATUS_NOT_FOUND"))
+    }
 }
 
-async fn insert_labels(tx: &impl ConnectionTrait, task_id: i32, labels: Vec<String>) -> Result<()> {
+async fn insert_labels(ctx: &Context<'_>, task_id: i32, labels: Vec<String>) -> Result<()> {
     if labels.is_empty() {
         return Ok(());
     }
 
+    let tx = get_tx(ctx).await;
     models::task_label::Entity::insert_many(labels.into_iter().map(|name| {
         models::task_label::ActiveModel {
             task_id: Set(task_id),
@@ -50,22 +57,19 @@ async fn insert_labels(tx: &impl ConnectionTrait, task_id: i32, labels: Vec<Stri
         models::task_label::Column::TaskId,
         models::task_label::Column::Name,
     ])
-    .exec(tx)
+    .exec(&*tx)
     .await
     .map_err(db_err)?;
 
     Ok(())
 }
 
-async fn insert_assignees(
-    tx: &impl ConnectionTrait,
-    task_id: i32,
-    assignees: Vec<String>,
-) -> Result<()> {
+async fn insert_assignees(ctx: &Context<'_>, task_id: i32, assignees: Vec<String>) -> Result<()> {
     if assignees.is_empty() {
         return Ok(());
     }
 
+    let tx = get_tx(ctx).await;
     models::task_assignee::Entity::insert_many(assignees.into_iter().map(|email| {
         models::task_assignee::ActiveModel {
             task_id: Set(task_id),
@@ -76,22 +80,19 @@ async fn insert_assignees(
         models::task_assignee::Column::TaskId,
         models::task_assignee::Column::Email,
     ])
-    .exec(tx)
+    .exec(&*tx)
     .await
     .map_err(db_err)?;
 
     Ok(())
 }
 
-async fn insert_emails(
-    tx: &impl ConnectionTrait,
-    user_id: Uuid,
-    emails: Vec<String>,
-) -> Result<()> {
+async fn insert_emails(ctx: &Context<'_>, user_id: Uuid, emails: Vec<String>) -> Result<()> {
     if emails.is_empty() {
         return Ok(());
     }
 
+    let tx = get_tx(ctx).await;
     let active_models = emails
         .iter()
         .map(|email| models::email::ActiveModel {
@@ -101,16 +102,17 @@ async fn insert_emails(
         .collect::<Vec<_>>();
 
     let Err(err) = models::email::Entity::insert_many(active_models)
-        .exec(tx)
+        .exec(&*tx)
         .await
     else {
         return Ok(());
     };
 
     if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
+        let tx = get_tx(ctx).await;
         let taken = models::email::Entity::find()
             .filter(models::email::Column::Email.is_in(emails))
-            .all(tx)
+            .all(&*tx)
             .await
             .map_err(db_err)?
             .into_iter()
@@ -128,11 +130,12 @@ async fn insert_emails(
 }
 
 async fn insert_revision(
-    db: &impl ConnectionTrait,
+    ctx: &Context<'_>,
     task_id: i32,
     user_id: Uuid,
     description: String,
 ) -> Result<()> {
+    let tx = get_tx(ctx).await;
     models::revision::ActiveModel {
         id: Set(Uuid::new_v4()),
         task_id: Set(task_id),
@@ -140,20 +143,18 @@ async fn insert_revision(
         description: Set(description),
         updated_at: Set(Utc::now()),
     }
-    .insert(db)
+    .insert(&*tx)
     .await
     .map_err(db_err)?;
 
     Ok(())
 }
 
-async fn set_invite(
-    db: &impl ConnectionTrait,
-    user_id: Uuid,
-    code: Option<String>,
-) -> Result<User> {
-    let mut user = models::user::Entity::find_by_id(user_id)
-        .one(db)
+async fn set_invite(ctx: &Context<'_>, user_id: Uuid, code: Option<String>) -> Result<User> {
+    let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+
+    let mut user = loader
+        .load_one(user_id)
         .await
         .map_err(db_err)?
         .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?
@@ -161,17 +162,19 @@ async fn set_invite(
 
     user.invite_code = Set(code);
 
-    Ok(User::from(user.update(db).await.map_err(db_err)?))
+    let tx = get_tx(ctx).await;
+    Ok(User::from(user.update(&*tx).await.map_err(db_err)?))
 }
 
-async fn latest_description(db: &impl ConnectionTrait, task_id: i32) -> Result<Option<String>> {
-    Ok(models::revision::Entity::find()
-        .filter(models::revision::Column::TaskId.eq(task_id))
-        .order_by_desc(models::revision::Column::UpdatedAt)
-        .one(db)
+async fn latest_description(ctx: &Context<'_>, task_id: i32) -> Result<Option<String>> {
+    let loader = ctx.data_unchecked::<DataLoader<loaders::RevisionsByTask>>();
+    let revisions = loader
+        .load_one(task_id)
         .await
         .map_err(db_err)?
-        .map(|r| r.description))
+        .unwrap_or_default();
+
+    Ok(revisions.into_iter().next().map(|r| r.description))
 }
 
 #[derive(InputObject)]
@@ -253,16 +256,13 @@ impl MutationRoot {
         #[graphql(default, validator(list, email))] emails: Vec<String>,
         #[graphql(default, validator(custom = "validators::Handle"))] handle: Option<String>,
     ) -> Result<User> {
-        let db = get_db(ctx);
-
-        let tx = db.begin().await.map_err(db_err)?;
-
         let user = models::user::ActiveModel {
             handle: handle.map_or(NotSet, |h| Set(Some(h))),
             ..Default::default()
         };
 
-        let user = match user.insert(&tx).await {
+        let tx = get_tx(ctx).await;
+        let user = match user.insert(&*tx).await {
             Ok(user) => user,
             Err(err) => {
                 if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
@@ -272,9 +272,7 @@ impl MutationRoot {
             }
         };
 
-        insert_emails(&tx, user.id, emails).await?;
-
-        tx.commit().await.map_err(db_err)?;
+        insert_emails(ctx, user.id, emails).await?;
 
         tracing::Span::current().record("target_user.id", tracing::field::display(user.id));
 
@@ -297,12 +295,9 @@ impl MutationRoot {
         user_id: Uuid,
         input: UpdateUserInput,
     ) -> Result<User> {
-        let db = get_db(ctx);
-
-        let tx = db.begin().await.map_err(db_err)?;
-
-        let user = models::user::Entity::find_by_id(user_id)
-            .one(&tx)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+        let user = loader
+            .load_one(user_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?;
@@ -325,7 +320,8 @@ impl MutationRoot {
             user.is_disabled = Set(is_disabled);
         }
 
-        let user = user.update(&tx).await.map_err(|err| {
+        let tx = get_tx(ctx).await;
+        let user = user.update(&*tx).await.map_err(|err| {
             if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
                 coded("Handle already taken", "HANDLE_TAKEN")
             } else {
@@ -337,14 +333,12 @@ impl MutationRoot {
             models::email::Entity::delete_many()
                 .filter(models::email::Column::UserId.eq(user_id))
                 .filter(models::email::Column::Email.is_in(input.delete_emails))
-                .exec(&tx)
+                .exec(&*tx)
                 .await
                 .map_err(db_err)?;
         }
 
-        insert_emails(&tx, user_id, input.add_emails).await?;
-
-        tx.commit().await.map_err(db_err)?;
+        insert_emails(ctx, user_id, input.add_emails).await?;
 
         Ok(User::from(user))
     }
@@ -364,14 +358,13 @@ impl MutationRoot {
         ctx: &Context<'_>,
         #[graphql(validator(custom = "validators::BoardName"))] name: String,
     ) -> Result<Board> {
-        let db = get_db(ctx);
-
         let board = models::board::ActiveModel {
             name: Set(name),
             ..Default::default()
         };
 
-        let board = match board.insert(db).await {
+        let tx = get_tx(ctx).await;
+        let board = match board.insert(&*tx).await {
             Ok(board) => board,
             Err(err) => {
                 if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
@@ -397,28 +390,28 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
-    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, id)")]
+    #[graphql(guard = "BoardGuard(Role::Moderator, id)")]
     async fn update_board(
         &self,
         ctx: &Context<'_>,
         id: i32,
         input: UpdateBoardInput,
     ) -> Result<Board> {
-        let db = get_db(ctx);
         let user = get_user(ctx);
 
         if !user.is_admin && input.is_archived.is_some() {
             return Err(forbidden());
         }
 
-        let board = models::board::Entity::find_by_id(id)
-            .one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BoardById>>();
+        let board = loader
+            .load_one(id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
 
-        if !(board.archived_at.is_none() || user.is_admin) {
-            return Err(forbidden());
+        if board.archived_at.is_some() && input.is_archived != Some(false) {
+            return Err(coded("Board archived", "BOARD_ARCHIVED"));
         }
 
         let mut board = board.into_active_model();
@@ -431,7 +424,8 @@ impl MutationRoot {
             board.archived_at = Set(if is_archived { Some(Utc::now()) } else { None });
         }
 
-        let board = board.update(db).await.map_err(|err| {
+        let tx = get_tx(ctx).await;
+        let board = board.update(&*tx).await.map_err(|err| {
             if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
                 return coded("Name already taken", "NAME_TAKEN");
             }
@@ -466,19 +460,21 @@ impl MutationRoot {
         #[graphql(default, validator(custom = "validators::Priority"))] priority: i32,
         estimated_time: Option<u32>,
     ) -> Result<Task> {
-        let db = get_db(ctx);
         let user = get_user(ctx);
 
-        let tx = db.begin().await.map_err(db_err)?;
+        ensure_status_exists(ctx, board_id, &status).await?;
 
-        ensure_status_exists(&tx, board_id, &status).await?;
-
-        models::email::Entity::find_by_id(&author)
-            .filter(models::email::Column::UserId.eq(user.id))
-            .one(&tx)
+        let tx = get_tx(ctx).await;
+        let emails = ctx
+            .data_unchecked::<DataLoader<loaders::EmailsByUser>>()
+            .load_one(user.id)
             .await
             .map_err(db_err)?
-            .ok_or_else(|| coded("Wrong author", "WRONG_AUTHOR"))?;
+            .unwrap_or_default();
+
+        if !emails.iter().any(|e| e.email == author) {
+            return Err(coded("Wrong author", "WRONG_AUTHOR"));
+        }
 
         let task = models::task::ActiveModel {
             board_id: Set(board_id),
@@ -490,7 +486,7 @@ impl MutationRoot {
             ..Default::default()
         };
 
-        let task = task.insert(&tx).await.map_err(|err| {
+        let task = task.insert(&*tx).await.map_err(|err| {
             if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
                 return coded("Title already taken", "TITLE_TAKEN");
             }
@@ -502,14 +498,12 @@ impl MutationRoot {
             db_err(err)
         })?;
 
-        insert_labels(&tx, task.id, labels).await?;
-        insert_assignees(&tx, task.id, assignees).await?;
+        insert_labels(ctx, task.id, labels).await?;
+        insert_assignees(ctx, task.id, assignees).await?;
 
         if let Some(description) = description.filter(|d| !d.is_empty()) {
-            insert_revision(&tx, task.id, user.id, description).await?;
+            insert_revision(ctx, task.id, user.id, description).await?;
         }
-
-        tx.commit().await.map_err(db_err)?;
 
         tracing::Span::current().record("task.id", task.id);
 
@@ -532,13 +526,11 @@ impl MutationRoot {
         id: i32,
         input: UpdateTaskInput,
     ) -> Result<Task> {
-        let db = get_db(ctx);
         let user = get_user(ctx);
 
-        let tx = db.begin().await.map_err(db_err)?;
-
-        let task = models::task::Entity::find_by_id(id)
-            .one(&tx)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+        let task = loader
+            .load_one(id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
@@ -559,14 +551,15 @@ impl MutationRoot {
             task.title = Set(title);
         }
 
+        let tx = get_tx(ctx).await;
         if let Some(description) = input.description
-            && latest_description(&tx, id).await?.as_deref().unwrap_or("") != description
+            && latest_description(ctx, id).await?.as_deref().unwrap_or("") != description
         {
-            insert_revision(&tx, id, user.id, description).await?;
+            insert_revision(ctx, id, user.id, description).await?;
         }
 
         if let Some(status) = input.status {
-            ensure_status_exists(&tx, board_id, &status).await?;
+            ensure_status_exists(ctx, board_id, &status).await?;
             task.status = Set(status);
         }
 
@@ -588,7 +581,7 @@ impl MutationRoot {
             }
         }
 
-        let task = task.update(&tx).await.map_err(|err| {
+        let task = task.update(&*tx).await.map_err(|err| {
             if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
                 coded("Title already taken", "TITLE_TAKEN")
             } else {
@@ -600,7 +593,7 @@ impl MutationRoot {
             models::task_label::Entity::delete_many()
                 .filter(models::task_label::Column::TaskId.eq(id))
                 .filter(models::task_label::Column::Name.is_in(input.remove_labels))
-                .exec(&tx)
+                .exec(&*tx)
                 .await
                 .map_err(db_err)?;
         }
@@ -609,15 +602,13 @@ impl MutationRoot {
             models::task_assignee::Entity::delete_many()
                 .filter(models::task_assignee::Column::TaskId.eq(id))
                 .filter(models::task_assignee::Column::Email.is_in(input.remove_assignees))
-                .exec(&tx)
+                .exec(&*tx)
                 .await
                 .map_err(db_err)?;
         }
 
-        insert_labels(&tx, id, input.add_labels).await?;
-        insert_assignees(&tx, id, input.add_assignees).await?;
-
-        tx.commit().await.map_err(db_err)?;
+        insert_labels(ctx, id, input.add_labels).await?;
+        insert_assignees(ctx, id, input.add_assignees).await?;
 
         Ok(Task::from(task))
     }
@@ -641,35 +632,29 @@ impl MutationRoot {
         user_id: Uuid,
         #[graphql(default)] is_moderator: bool,
     ) -> Result<Board> {
-        let db = get_db(ctx);
-        let user = get_user(ctx);
-        let tx = db.begin().await.map_err(db_err)?;
-
-        if is_moderator && !user.is_admin {
-            return Err(forbidden());
-        }
-
-        let board = models::board::Entity::find_by_id(board_id)
-            .one(&tx)
+        let board = ctx
+            .data_unchecked::<DataLoader<loaders::BoardById>>()
+            .load_one(board_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
 
-        if board.archived_at.is_some() && !user.is_admin {
-            return Err(forbidden());
-        }
-
-        models::user::Entity::find_by_id(user_id)
-            .one(&tx)
+        ctx.data_unchecked::<DataLoader<loaders::UserById>>()
+            .load_one(user_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?;
 
-        let target = models::board_access::Entity::find_by_id((board_id, user_id))
-            .one(&tx)
+        let target = ctx
+            .data_unchecked::<DataLoader<loaders::AccessByBoard>>()
+            .load_one(board_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default()
+            .into_iter()
+            .find(|a| a.user_id == user_id);
 
+        let tx = get_tx(ctx).await;
         match target {
             None => {
                 models::board_access::ActiveModel {
@@ -677,23 +662,22 @@ impl MutationRoot {
                     user_id: Set(user_id),
                     is_moderator: Set(is_moderator),
                 }
-                .insert(&tx)
+                .insert(&*tx)
                 .await
                 .map_err(db_err)?;
             }
             Some(target) if target.is_moderator != is_moderator => {
+                let user = get_user(ctx);
                 if !user.is_admin {
                     return Err(forbidden());
                 }
 
                 let mut target = target.into_active_model();
                 target.is_moderator = Set(is_moderator);
-                target.update(&tx).await.map_err(db_err)?;
+                target.update(&*tx).await.map_err(db_err)?;
             }
             Some(_) => {}
         }
-
-        tx.commit().await.map_err(db_err)?;
 
         Ok(Board::from(board))
     }
@@ -715,28 +699,32 @@ impl MutationRoot {
         board_id: i32,
         user_id: Uuid,
     ) -> Result<Board> {
-        let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        let board = models::board::Entity::find_by_id(board_id)
-            .one(db)
+        let board = ctx
+            .data_unchecked::<DataLoader<loaders::BoardById>>()
+            .load_one(board_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
 
-        let Some(target) = models::board_access::Entity::find_by_id((board_id, user_id))
-            .one(db)
+        let Some(target) = ctx
+            .data_unchecked::<DataLoader<loaders::AccessByBoard>>()
+            .load_one(board_id)
             .await
             .map_err(db_err)?
+            .unwrap_or_default()
+            .into_iter()
+            .find(|a| a.user_id == user_id)
         else {
             return Ok(Board::from(board));
         };
 
-        if !user.is_admin && (board.archived_at.is_some() || target.is_moderator) {
+        let user = get_user(ctx);
+        if !user.is_admin && target.is_moderator {
             return Err(forbidden());
         }
 
-        target.delete(db).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        target.delete(&*tx).await.map_err(db_err)?;
 
         Ok(Board::from(board))
     }
@@ -752,7 +740,7 @@ impl MutationRoot {
     )]
     #[graphql(guard = "SelfOrAdminGuard(user_id)")]
     async fn add_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
-        set_invite(get_db(ctx), user_id, Some(new_invite())).await
+        set_invite(ctx, user_id, Some(new_invite())).await
     }
 
     #[instrument(
@@ -766,7 +754,7 @@ impl MutationRoot {
     )]
     #[graphql(guard = "SelfOrAdminGuard(user_id)")]
     async fn remove_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
-        set_invite(get_db(ctx), user_id, None).await
+        set_invite(ctx, user_id, None).await
     }
 
     #[instrument(
@@ -787,10 +775,9 @@ impl MutationRoot {
         #[graphql(validator(custom = "validators::Color"))] color: String,
         #[graphql(validator(custom = "validators::FiniteF32"))] priority: f32,
     ) -> Result<Board> {
-        let db = get_db(ctx);
-
-        let board = models::board::Entity::find_by_id(board_id)
-            .one(db)
+        let board = ctx
+            .data_unchecked::<DataLoader<loaders::BoardById>>()
+            .load_one(board_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
@@ -802,8 +789,9 @@ impl MutationRoot {
             priority: Set(priority),
         };
 
+        let tx = get_tx(ctx).await;
         models::board_task_status::Entity::insert(task_status)
-            .exec(db)
+            .exec(&*tx)
             .await
             .map_err(|err| {
                 if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
@@ -837,10 +825,9 @@ impl MutationRoot {
             return Err(coded("Nothing to update", "NOTHING_TO_UPDATE"));
         }
 
-        let db = get_db(ctx);
-
-        let board = models::board::Entity::find_by_id(board_id)
-            .one(db)
+        let board = ctx
+            .data_unchecked::<DataLoader<loaders::BoardById>>()
+            .load_one(board_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
@@ -868,7 +855,8 @@ impl MutationRoot {
             );
         }
 
-        let result = update.exec(db).await.map_err(|err| {
+        let tx = get_tx(ctx).await;
+        let result = update.exec(&*tx).await.map_err(|err| {
             if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
                 coded("Status name already taken", "STATUS_NAME_TAKEN")
             } else {
@@ -906,7 +894,6 @@ impl MutationRoot {
             return Err(coded("Finished before started", "FINISH_BEFORE_START"));
         }
 
-        let db = get_db(ctx);
         let user = get_user(ctx);
 
         let entry = models::time_tracking::ActiveModel {
@@ -918,7 +905,8 @@ impl MutationRoot {
             ..Default::default()
         };
 
-        let entry = entry.insert(db).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        let entry = entry.insert(&*tx).await.map_err(db_err)?;
 
         tracing::Span::current().record("entry.id", entry.id);
 
@@ -941,10 +929,9 @@ impl MutationRoot {
         id: i32,
         input: UpdateTimeTrackingEntryInput,
     ) -> Result<TimeTrackingEntry> {
-        let db = get_db(ctx);
-
-        let entry = models::time_tracking::Entity::find_by_id(id)
-            .one(db)
+        let entry = ctx
+            .data_unchecked::<DataLoader<loaders::TimeEntriesById>>()
+            .load_one(id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Entry not found", "TIME_TRACKING_ENTRY_NOT_FOUND"))?;
@@ -970,7 +957,8 @@ impl MutationRoot {
             entry.description = Set(description);
         }
 
-        let entry = entry.update(db).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        let entry = entry.update(&*tx).await.map_err(db_err)?;
 
         Ok(TimeTrackingEntry::from(entry))
     }
@@ -992,26 +980,31 @@ impl MutationRoot {
         task_id: i32,
         id: i32,
     ) -> Result<Option<Task>> {
-        let db = get_db(ctx);
-
-        let Some(task) = models::task::Entity::find_by_id(task_id)
-            .one(db)
+        let Some(task) = ctx
+            .data_unchecked::<DataLoader<loaders::TaskById>>()
+            .load_one(task_id)
             .await
             .map_err(db_err)?
         else {
             return Ok(None);
         };
 
-        let Some(entry) = models::time_tracking::Entity::find_by_id(id)
-            .filter(models::time_tracking::Column::TaskId.eq(task_id))
-            .one(db)
+        let Some(entry) = ctx
+            .data_unchecked::<DataLoader<loaders::TimeEntriesById>>()
+            .load_one(id)
             .await
             .map_err(db_err)?
+            .filter(|e| e.task_id == Some(task_id))
         else {
             return Ok(None);
         };
 
-        entry.into_active_model().delete(db).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        entry
+            .into_active_model()
+            .delete(&*tx)
+            .await
+            .map_err(db_err)?;
 
         Ok(Some(Task::from(task)))
     }
@@ -1033,26 +1026,26 @@ impl MutationRoot {
         task_id: i32,
         blocked_by: i32,
     ) -> Result<Task> {
-        let db = get_db(ctx);
-
         if task_id == blocked_by {
             return Err(coded("Self block", "SELF_BLOCK"));
         }
 
-        let task = models::task::Entity::find_by_id(task_id)
-            .one(db)
+        let tasks = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+
+        let task = tasks
+            .load_one(task_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
 
-        let blocking_task = models::task::Entity::find_by_id(blocked_by)
-            .one(db)
+        let blocking_task = tasks
+            .load_one(blocked_by)
             .await
             .map_err(db_err)?
             .filter(|t| t.board_id == task.board_id)
             .ok_or_else(|| coded("Blocking task not found", "BLOCKING_TASK_NOT_FOUND"))?;
 
-        if (blocking_task.archived_at.is_some() || task.archived_at.is_some())
+        if blocking_task.archived_at.is_some()
             && viewer_role(ctx, task.board_id).await? < Role::Moderator
         {
             return Err(coded("Task archived", "TASK_ARCHIVED"));
@@ -1073,7 +1066,8 @@ impl MutationRoot {
             vec![task_id.into(), blocked_by.into()],
         );
 
-        let cycle_results = db.query_all_raw(stmt).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        let cycle_results = tx.query_all_raw(stmt).await.map_err(db_err)?;
         if !cycle_results.is_empty() {
             return Err(coded("Cyclic block", "CYCLIC_BLOCK"));
         }
@@ -1083,7 +1077,7 @@ impl MutationRoot {
             blocked: Set(task_id),
         };
 
-        match new_block.insert(db).await {
+        match new_block.insert(&*tx).await {
             Ok(_) => Ok(Task::from(task)),
             Err(err) => {
                 if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
@@ -1112,10 +1106,9 @@ impl MutationRoot {
         task_id: i32,
         blocked_by: i32,
     ) -> Result<Task> {
-        let db = get_db(ctx);
-
-        let task = models::task::Entity::find_by_id(task_id)
-            .one(db)
+        let task = ctx
+            .data_unchecked::<DataLoader<loaders::TaskById>>()
+            .load_one(task_id)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
@@ -1124,12 +1117,13 @@ impl MutationRoot {
             return Err(coded("Task archived", "TASK_ARCHIVED"));
         }
 
+        let tx = get_tx(ctx).await;
         if let Some(block) = models::task_block::Entity::find_by_id((blocked_by, task_id))
-            .one(db)
+            .one(&*tx)
             .await
             .map_err(db_err)?
         {
-            block.delete(db).await.map_err(db_err)?;
+            block.delete(&*tx).await.map_err(db_err)?;
         }
 
         Ok(Task::from(task))

@@ -1,6 +1,6 @@
 use std::cmp::{max, min};
 
-use async_graphql::{Context, Object, Result};
+use async_graphql::{Context, Object, Result, dataloader::DataLoader};
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDate, TimeZone, Utc, Weekday};
 use chrono_tz::Tz;
 use sea_orm::{ColumnTrait, Condition, EntityTrait, QueryFilter, QuerySelect, QueryTrait};
@@ -9,8 +9,9 @@ use uuid::Uuid;
 
 use crate::{
     graphql::{
-        coded, db_err, get_db, get_user,
+        coded, db_err, get_tx, get_user,
         guards::{BoardGuard, Role, TaskGuard},
+        loaders,
         models::{
             board::Board,
             task::Task,
@@ -51,8 +52,15 @@ impl QueryRoot {
         )
     )]
     async fn users(&self, ctx: &Context<'_>) -> Result<Vec<User>> {
-        let db = get_db(ctx);
-        let users = models::user::Entity::find().all(db).await.map_err(db_err)?;
+        let tx = get_tx(ctx).await;
+        let users = models::user::Entity::find()
+            .all(&*tx)
+            .await
+            .map_err(db_err)?;
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+        loader
+            .feed_many(users.iter().map(|u| (u.id, u.clone())))
+            .await;
 
         Ok(vec_map(users))
     }
@@ -71,7 +79,7 @@ impl QueryRoot {
         ctx: &Context<'_>,
         #[graphql(default)] name: Option<String>,
     ) -> Result<Vec<Board>> {
-        let db = get_db(ctx);
+        let tx = get_tx(ctx).await;
         let user = get_user(ctx);
 
         let mut query = models::board::Entity::find();
@@ -92,7 +100,11 @@ impl QueryRoot {
             query = query.filter(models::board::Column::Name.contains(name));
         }
 
-        let boards = query.all(db).await.map_err(db_err)?;
+        let boards = query.all(&*tx).await.map_err(db_err)?;
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BoardById>>();
+        loader
+            .feed_many(boards.iter().map(|b| (b.id, b.clone())))
+            .await;
 
         Ok(vec_map(boards))
     }
@@ -108,13 +120,8 @@ impl QueryRoot {
     )]
     #[graphql(guard = "BoardGuard(Role::Normal, id)")]
     async fn board(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Board>> {
-        let db = get_db(ctx);
-
-        let board = models::board::Entity::find_by_id(id)
-            .one(db)
-            .await
-            .map_err(db_err)?;
-
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BoardById>>();
+        let board = loader.load_one(id).await.map_err(db_err)?;
         Ok(board.map(Board::from))
     }
 
@@ -129,17 +136,9 @@ impl QueryRoot {
     )]
     #[graphql(guard = "TaskGuard(Role::Normal, id)")]
     async fn task(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Task>> {
-        let db = get_db(ctx);
-
-        let Some(task) = models::task::Entity::find_by_id(id)
-            .one(db)
-            .await
-            .map_err(db_err)?
-        else {
-            return Ok(None);
-        };
-
-        Ok(Some(Task::from(task)))
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+        let task = loader.load_one(id).await.map_err(db_err)?;
+        Ok(task.map(Task::from))
     }
 
     #[instrument(
@@ -171,7 +170,7 @@ impl QueryRoot {
             ));
         }
 
-        let db = get_db(ctx);
+        let tx = get_tx(ctx).await;
         let user = get_user(ctx);
 
         let mut query = models::time_tracking::Entity::find();
@@ -213,7 +212,7 @@ impl QueryRoot {
             query = query.filter(models::time_tracking::Column::TaskId.eq(task_id));
         }
 
-        let entries = query.all(db).await.map_err(db_err)?;
+        let entries = query.all(&*tx).await.map_err(db_err)?;
 
         Ok(vec_map(entries))
     }
@@ -256,7 +255,7 @@ impl QueryRoot {
             }
         }
 
-        let db = get_db(ctx);
+        let tx = get_tx(ctx).await;
         let user = get_user(ctx);
 
         let tz = match timezone {
@@ -280,7 +279,7 @@ impl QueryRoot {
             .filter(models::time_tracking::Column::UserId.eq(user.id))
             .filter(models::time_tracking::Column::StartedAt.lt(to_date))
             .filter(models::time_tracking::Column::FinishedAt.gt(from_date))
-            .all(db)
+            .all(&*tx)
             .await
             .map_err(db_err)?;
 

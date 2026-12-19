@@ -1,12 +1,12 @@
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder};
 use tracing::instrument;
 
 use crate::{
     graphql::{
-        coded, count_in_path, db_err, get_db,
+        coded, count_in_path, db_err,
         guards::{BoardGuard, Role},
+        loaders,
         models::{board_access::BoardAccess, board_task_status::BoardTaskStatus, task::Task},
         vec_map,
     },
@@ -53,13 +53,12 @@ impl Board {
             return Err(coded("Too many nested boards", "BOARD_NESTING_LIMIT"));
         }
 
-        let db = get_db(ctx);
-
-        let tasks = models::task::Entity::find()
-            .filter(models::task::Column::BoardId.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TasksByBoard>>();
+        let tasks = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         tracing::Span::current().record("db.response.returned_rows", tasks.len());
 
@@ -78,13 +77,12 @@ impl Board {
     )]
     #[graphql(guard = "BoardGuard(Role::Normal, self.id)")]
     async fn access(&self, ctx: &Context<'_>) -> Result<Vec<BoardAccess>> {
-        let db = get_db(ctx);
-
-        let access = models::board_access::Entity::find()
-            .filter(models::board_access::Column::BoardId.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::AccessByBoard>>();
+        let access = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         tracing::Span::current().record("db.response.returned_rows", access.len());
 
@@ -103,14 +101,12 @@ impl Board {
     )]
     #[graphql(guard = "BoardGuard(Role::Normal, self.id)")]
     async fn task_status(&self, ctx: &Context<'_>) -> Result<Vec<BoardTaskStatus>> {
-        let db = get_db(ctx);
-
-        let task_status = models::board_task_status::Entity::find()
-            .filter(models::board_task_status::Column::BoardId.eq(self.id))
-            .order_by_asc(models::board_task_status::Column::Priority)
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskStatusByBoard>>();
+        let task_status = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         tracing::Span::current().record("db.response.returned_rows", task_status.len());
 

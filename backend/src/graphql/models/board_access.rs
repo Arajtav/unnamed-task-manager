@@ -1,10 +1,9 @@
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
-use sea_orm::EntityTrait;
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::{
-    graphql::{db_err, get_db, models::user::User},
+    graphql::{db_err, integrity_err, loaders, models::user::User},
     models,
 };
 
@@ -27,12 +26,12 @@ impl BoardAccess {
         )
     )]
     async fn user(&self, ctx: &Context<'_>) -> Result<User> {
-        let db = get_db(ctx);
-
-        let user = models::user::Entity::find_by_id(self.user_id)
-            .require_one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::UserById>>();
+        let user = loader
+            .load_one(self.user_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .ok_or_else(|| integrity_err("user"))?;
 
         Ok(User::from(user))
     }

@@ -1,13 +1,9 @@
-use async_graphql::{Context, Guard, Result};
-use sea_orm::{EntityTrait, QuerySelect};
+use async_graphql::{Context, Guard, Result, dataloader::DataLoader};
 use strum::Display;
 use tracing::instrument;
 use uuid::Uuid;
 
-use crate::{
-    graphql::{coded, db_err, forbidden, get_db, get_user},
-    models,
-};
+use crate::graphql::{coded, db_err, forbidden, get_user, loaders};
 
 #[derive(Eq, PartialEq, Copy, Clone, Display, PartialOrd, Ord)]
 #[strum(serialize_all = "snake_case")]
@@ -23,26 +19,25 @@ async fn board_role(ctx: &Context<'_>, board_id: i32) -> Result<Option<Role>> {
         return Ok(Some(Role::Admin));
     }
 
-    Ok(
-        models::board_access::Entity::find_by_id((board_id, user.id))
-            .one(get_db(ctx))
-            .await
-            .map_err(db_err)?
-            .map(|a| {
-                if a.is_moderator {
-                    Role::Moderator
-                } else {
-                    Role::Normal
-                }
-            }),
-    )
+    let loader = ctx.data_unchecked::<DataLoader<loaders::AccessByBoard>>();
+    let access = loader
+        .load_one(board_id)
+        .await
+        .map_err(db_err)?
+        .unwrap_or_default();
+
+    Ok(access.into_iter().find(|a| a.user_id == user.id).map(|a| {
+        if a.is_moderator {
+            Role::Moderator
+        } else {
+            Role::Normal
+        }
+    }))
 }
 
 async fn ensure_board_active(ctx: &Context<'_>, board_id: i32) -> Result<()> {
-    let board = models::board::Entity::find_by_id(board_id)
-        .one(get_db(ctx))
-        .await
-        .map_err(db_err)?;
+    let loader = ctx.data_unchecked::<DataLoader<loaders::BoardById>>();
+    let board = loader.load_one(board_id).await.map_err(db_err)?;
 
     match board {
         Some(b) if b.archived_at.is_some() => Err(coded("Board archived", "BOARD_ARCHIVED")),
@@ -121,13 +116,12 @@ impl Guard for TaskGuard {
             return Ok(());
         }
 
-        let board_id = models::task::Entity::find_by_id(self.1)
-            .select_only()
-            .column(models::task::Column::BoardId)
-            .into_tuple::<i32>()
-            .one(get_db(ctx))
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+        let board_id = loader
+            .load_one(self.1)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .map(|a| a.board_id);
 
         match board_id {
             Some(board_id) => require(board_role(ctx, board_id).await?, self.0).map(|_| ()),
@@ -209,10 +203,8 @@ impl Guard for TimeEntryGuard {
         let user = get_user(ctx);
         tracing::Span::current().record("user.id", tracing::field::display(user.id));
 
-        let entry = models::time_tracking::Entity::find_by_id(self.0)
-            .one(get_db(ctx))
-            .await
-            .map_err(db_err)?;
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TimeEntriesById>>();
+        let entry = loader.load_one(self.0).await.map_err(db_err)?;
 
         match entry {
             Some(e) if e.user_id != Some(user.id) => Err(forbidden()),
@@ -240,17 +232,13 @@ impl Guard for ActiveTaskGuard {
         let user = get_user(ctx);
         tracing::Span::current().record("user.id", tracing::field::display(user.id));
 
-        if user.is_admin {
-            return Ok(());
-        }
-
-        let task = models::task::Entity::find_by_id(self.1)
-            .one(get_db(ctx))
-            .await
-            .map_err(db_err)?;
-
-        let Some(task) = task else {
-            return Err(forbidden());
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TaskById>>();
+        let Some(task) = loader.load_one(self.1).await.map_err(db_err)? else {
+            return if user.is_admin {
+                Ok(())
+            } else {
+                Err(forbidden())
+            };
         };
 
         let role = require(board_role(ctx, task.board_id).await?, self.0)?;

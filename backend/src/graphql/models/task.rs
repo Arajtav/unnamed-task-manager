@@ -1,15 +1,15 @@
 use std::collections::HashMap;
 
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect, RelationTrait};
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::{
     graphql::{
-        db_err, get_db,
+        db_err,
         guards::{Role, TaskGuard},
+        integrity_err, loaders,
         models::{board::Board, email::Email, revision::Revision, task_user_time::TaskUserTime},
         vec_map,
     },
@@ -61,12 +61,12 @@ impl Task {
         )
     )]
     async fn board(&self, ctx: &Context<'_>) -> Result<Board> {
-        let db = get_db(ctx);
-
-        let board = models::board::Entity::find_by_id(self.board_id)
-            .require_one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BoardById>>();
+        let board = loader
+            .load_one(self.board_id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .ok_or_else(|| integrity_err("board"))?;
 
         Ok(Board::from(board))
     }
@@ -81,13 +81,13 @@ impl Task {
         )
     )]
     async fn time_logged(&self, ctx: &Context<'_>) -> Result<Vec<TaskUserTime>> {
-        let db = get_db(ctx);
+        let loader = ctx.data_unchecked::<DataLoader<loaders::TimeEntriesByTask>>();
 
-        let entries = models::time_tracking::Entity::find()
-            .filter(models::time_tracking::Column::TaskId.eq(self.id))
-            .all(db)
+        let entries = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         let mut user_times: HashMap<Option<Uuid>, i64> = HashMap::new();
 
@@ -117,17 +117,12 @@ impl Task {
     )]
     #[graphql(guard = "TaskGuard(Role::Normal, self.id)")]
     async fn blocking(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
-        let db = get_db(ctx);
-
-        let tasks = models::task::Entity::find()
-            .join_rev(
-                sea_orm::JoinType::InnerJoin,
-                models::task_block::Relation::BlockedTask.def(),
-            )
-            .filter(models::task_block::Column::Blocking.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BlockedByBlockingTask>>();
+        let tasks = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         Ok(vec_map(tasks))
     }
@@ -143,17 +138,12 @@ impl Task {
     )]
     #[graphql(guard = "TaskGuard(Role::Normal, self.id)")]
     async fn blocked_by(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
-        let db = get_db(ctx);
-
-        let tasks = models::task::Entity::find()
-            .join_rev(
-                sea_orm::JoinType::InnerJoin,
-                models::task_block::Relation::BlockingTask.def(),
-            )
-            .filter(models::task_block::Column::Blocked.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::BlockingByBlockedTask>>();
+        let tasks = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         Ok(vec_map(tasks))
     }
@@ -168,13 +158,12 @@ impl Task {
         )
     )]
     async fn labels(&self, ctx: &Context<'_>) -> Result<Vec<String>> {
-        let db = get_db(ctx);
-
-        let labels = models::task_label::Entity::find()
-            .filter(models::task_label::Column::TaskId.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::LabelsByTask>>();
+        let labels = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         Ok(vec_map(labels))
     }
@@ -189,14 +178,12 @@ impl Task {
         )
     )]
     async fn assignees(&self, ctx: &Context<'_>) -> Result<Vec<Email>> {
-        let db = get_db(ctx);
-
-        let assignees = models::task_assignee::Entity::find()
-            .filter(models::task_assignee::Column::TaskId.eq(self.id))
-            .all(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::AssigneesByTask>>();
+        let assignees = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
-
+            .map_err(db_err)?
+            .unwrap_or_default();
         Ok(vec_map(assignees))
     }
 
@@ -219,15 +206,14 @@ impl Task {
         )
     )]
     async fn description(&self, ctx: &Context<'_>) -> Result<Option<Revision>> {
-        let db = get_db(ctx);
-
-        Ok(models::revision::Entity::find()
-            .filter(models::revision::Column::TaskId.eq(self.id))
-            .order_by_desc(models::revision::Column::UpdatedAt)
-            .one(db)
+        let loader = ctx.data_unchecked::<DataLoader<loaders::RevisionsByTask>>();
+        let revisions = loader
+            .load_one(self.id)
             .await
             .map_err(db_err)?
-            .map(Revision::from))
+            .unwrap_or_default();
+
+        Ok(revisions.into_iter().next().map(Revision::from))
     }
 
     #[instrument(
@@ -242,16 +228,14 @@ impl Task {
     )]
     #[graphql(guard = "TaskGuard(Role::Moderator, self.id)")]
     async fn revisions(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
-        let db = get_db(ctx);
+        let loader = ctx.data_unchecked::<DataLoader<loaders::RevisionsByTask>>();
+        let revisions = loader
+            .load_one(self.id)
+            .await
+            .map_err(db_err)?
+            .unwrap_or_default();
 
-        Ok(vec_map(
-            models::revision::Entity::find()
-                .filter(models::revision::Column::TaskId.eq(self.id))
-                .order_by_desc(models::revision::Column::UpdatedAt)
-                .all(db)
-                .await
-                .map_err(db_err)?,
-        ))
+        Ok(vec_map(revisions))
     }
 }
 

@@ -1,11 +1,10 @@
-use async_graphql::{ComplexObject, Context, Result, SimpleObject};
+use async_graphql::{ComplexObject, Context, Result, SimpleObject, dataloader::DataLoader};
 use chrono::{DateTime, Utc};
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use tracing::instrument;
 use uuid::Uuid;
 
 use crate::{
-    graphql::{db_err, get_db, guards::SelfOrAdminGuard, vec_map},
+    graphql::{db_err, guards::SelfOrAdminGuard, loaders, vec_map},
     models,
 };
 
@@ -42,21 +41,18 @@ impl User {
         skip_all,
         fields(
             target_user.id = %self.id,
-            db.response.returned_rows = tracing::field::Empty,
             error.type = tracing::field::Empty,
             otel.status_code = tracing::field::Empty,
         )
     )]
     async fn emails(&self, ctx: &Context<'_>) -> Result<Vec<String>> {
-        let db = get_db(ctx);
+        let loader = ctx.data_unchecked::<DataLoader<loaders::EmailsByUser>>();
 
-        let emails = models::email::Entity::find()
-            .filter(models::email::Column::UserId.eq(self.id))
-            .all(db)
+        let emails = loader
+            .load_one(self.id)
             .await
-            .map_err(db_err)?;
-
-        tracing::Span::current().record("db.response.returned_rows", emails.len());
+            .map_err(db_err)?
+            .unwrap_or_default();
 
         Ok(vec_map(emails))
     }
