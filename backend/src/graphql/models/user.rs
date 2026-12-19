@@ -5,7 +5,7 @@ use tracing::instrument;
 use uuid::Uuid;
 
 use crate::{
-    graphql::{db_err, forbidden, get_db, get_user, vec_map},
+    graphql::{db_err, get_db, guards::SelfOrAdminGuard, vec_map},
     models,
 };
 
@@ -18,8 +18,7 @@ pub struct User {
     is_admin: bool,
     handle: Option<String>,
     is_disabled: bool,
-
-    #[graphql(skip)]
+    #[graphql(guard = "SelfOrAdminGuard(self.id)")]
     invite: Option<String>,
 }
 
@@ -32,18 +31,6 @@ impl From<models::user::Model> for User {
             handle: user.handle,
             is_disabled: user.is_disabled,
             invite: user.invite_code,
-        }
-    }
-}
-
-impl User {
-    fn ensure_self_or_admin(&self, ctx: &Context<'_>) -> Result<()> {
-        let viewer = get_user(ctx);
-
-        if viewer.is_admin || viewer.id == self.id {
-            Ok(())
-        } else {
-            Err(forbidden())
         }
     }
 }
@@ -72,16 +59,5 @@ impl User {
         tracing::Span::current().record("db.response.returned_rows", emails.len());
 
         Ok(vec_map(emails))
-    }
-
-    // Only for admins and self.
-    #[instrument(
-        name = "User.invite",
-        skip_all,
-        fields(target_user.id = %self.id, error.type = tracing::field::Empty)
-    )]
-    async fn invite(&self, ctx: &Context<'_>) -> Result<Option<String>> {
-        self.ensure_self_or_admin(ctx)?;
-        Ok(self.invite.clone())
     }
 }

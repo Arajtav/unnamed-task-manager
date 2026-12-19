@@ -7,7 +7,6 @@ use crate::{
     models,
 };
 
-// All emails are public.
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct Email {

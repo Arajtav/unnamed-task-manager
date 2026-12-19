@@ -9,7 +9,6 @@ use crate::{
     models,
 };
 
-// Private.
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct Revision {

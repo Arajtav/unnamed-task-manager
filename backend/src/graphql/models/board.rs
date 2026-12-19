@@ -5,14 +5,16 @@ use tracing::instrument;
 
 use crate::{
     graphql::{
-        db_err, get_db,
+        coded, count_in_path, db_err, get_db,
+        guards::{BoardGuard, Role},
         models::{board_access::BoardAccess, board_task_status::BoardTaskStatus, task::Task},
         vec_map,
     },
     models,
 };
 
-// Private.
+const MAX_BOARD_HOPS: usize = 1;
+
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct Board {
@@ -45,7 +47,12 @@ impl Board {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "BoardGuard(Role::Normal, self.id)")]
     async fn tasks(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
+        if count_in_path(ctx, "tasks") > MAX_BOARD_HOPS {
+            return Err(coded("Too many nested boards", "BOARD_NESTING_LIMIT"));
+        }
+
         let db = get_db(ctx);
 
         let tasks = models::task::Entity::find()
@@ -69,6 +76,7 @@ impl Board {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "BoardGuard(Role::Normal, self.id)")]
     async fn access(&self, ctx: &Context<'_>) -> Result<Vec<BoardAccess>> {
         let db = get_db(ctx);
 
@@ -93,6 +101,7 @@ impl Board {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "BoardGuard(Role::Normal, self.id)")]
     async fn task_status(&self, ctx: &Context<'_>) -> Result<Vec<BoardTaskStatus>> {
         let db = get_db(ctx);
 

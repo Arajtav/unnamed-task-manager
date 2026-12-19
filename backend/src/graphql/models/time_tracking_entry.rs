@@ -7,12 +7,12 @@ use uuid::Uuid;
 use crate::{
     graphql::{
         db_err, get_db,
+        guards::{Role, TaskGuardAllowNone},
         models::{task::Task, user::User},
     },
     models,
 };
 
-// Private.
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct TimeTrackingEntry {
@@ -40,6 +40,7 @@ impl TimeTrackingEntry {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TaskGuardAllowNone(Role::Normal, self.task_id)")]
     async fn task(&self, ctx: &Context<'_>) -> Result<Option<Task>> {
         let db = get_db(ctx);
 

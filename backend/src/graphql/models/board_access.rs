@@ -8,7 +8,6 @@ use crate::{
     models,
 };
 
-// Access restricted to viewers who can access the source board.
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct BoardAccess {

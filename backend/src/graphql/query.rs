@@ -9,7 +9,8 @@ use uuid::Uuid;
 
 use crate::{
     graphql::{
-        coded, db_err, forbidden, get_db, get_user,
+        coded, db_err, get_db, get_user,
+        guards::{BoardGuard, Role, TaskGuard},
         models::{
             board::Board,
             task::Task,
@@ -105,17 +106,9 @@ impl QueryRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "BoardGuard(Role::Normal, id)")]
     async fn board(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Board>> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        if !user.is_admin {
-            models::board_access::Entity::find_by_id((id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-        }
 
         let board = models::board::Entity::find_by_id(id)
             .one(db)
@@ -134,9 +127,9 @@ impl QueryRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TaskGuard(Role::Normal, id)")]
     async fn task(&self, ctx: &Context<'_>, id: i32) -> Result<Option<Task>> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
 
         let Some(task) = models::task::Entity::find_by_id(id)
             .one(db)
@@ -145,14 +138,6 @@ impl QueryRoot {
         else {
             return Ok(None);
         };
-
-        if !user.is_admin {
-            models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-        }
 
         Ok(Some(Task::from(task)))
     }

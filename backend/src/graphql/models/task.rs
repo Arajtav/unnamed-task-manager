@@ -8,14 +8,14 @@ use uuid::Uuid;
 
 use crate::{
     graphql::{
-        db_err, forbidden, get_db, get_user,
+        db_err, get_db,
+        guards::{Role, TaskGuard},
         models::{board::Board, email::Email, revision::Revision, task_user_time::TaskUserTime},
         vec_map,
     },
     models,
 };
 
-// Private, must only be given to viewers with source board access.
 #[derive(SimpleObject)]
 #[graphql(complex)]
 pub struct Task {
@@ -115,6 +115,7 @@ impl Task {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TaskGuard(Role::Normal, self.id)")]
     async fn blocking(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
         let db = get_db(ctx);
 
@@ -140,6 +141,7 @@ impl Task {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TaskGuard(Role::Normal, self.id)")]
     async fn blocked_by(&self, ctx: &Context<'_>) -> Result<Vec<Task>> {
         let db = get_db(ctx);
 
@@ -207,12 +209,15 @@ impl Task {
             otel.status_code = tracing::field::Empty,
         )
     )]
-    #[graphql(derived(
-        owned,
-        name = "description_preview",
-        into = "String",
-        with = "description_preview"
-    ))]
+    #[graphql(
+        guard = "TaskGuard(Role::Normal, self.id)",
+        derived(
+            owned,
+            name = "description_preview",
+            into = "String",
+            with = "description_preview"
+        )
+    )]
     async fn description(&self, ctx: &Context<'_>) -> Result<Option<Revision>> {
         let db = get_db(ctx);
 
@@ -235,20 +240,9 @@ impl Task {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TaskGuard(Role::Moderator, self.id)")]
     async fn revisions(&self, ctx: &Context<'_>) -> Result<Vec<Revision>> {
-        let user = get_user(ctx);
         let db = get_db(ctx);
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((self.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none_or(|access| !access.is_moderator) {
-                return Err(forbidden());
-            }
-        }
 
         Ok(vec_map(
             models::revision::Entity::find()

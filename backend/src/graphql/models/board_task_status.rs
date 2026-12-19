@@ -2,7 +2,6 @@ use async_graphql::SimpleObject;
 
 use crate::models;
 
-// Access restricted to viewers who can access the source board.
 #[derive(SimpleObject)]
 pub struct BoardTaskStatus {
     name: String,

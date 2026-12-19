@@ -4,8 +4,11 @@
 #![allow(clippy::too_many_lines)]
 
 use actix_web::web::ThinData;
-use async_graphql::{Context, EmptySubscription, Error, ErrorExtensions, Schema};
+use async_graphql::{
+    Context, EmptySubscription, Error, ErrorExtensions, QueryPathNode, QueryPathSegment, Schema,
+};
 
+mod guards;
 mod models;
 mod mutation;
 mod query;
@@ -29,6 +32,20 @@ pub fn get_db<'a>(ctx: &'a Context<'_>) -> &'a DatabaseConnection {
 
 pub fn vec_map<T, U: From<T>>(a: Vec<T>) -> Vec<U> {
     a.into_iter().map(U::from).collect()
+}
+
+fn count_in_path(ctx: &Context<'_>, field: &str) -> usize {
+    let mut count = 0;
+    let mut node: Option<&QueryPathNode<'_>> = ctx.path_node.as_ref();
+
+    while let Some(n) = node {
+        if matches!(n.segment, QueryPathSegment::Name(name) if name == field) {
+            count += 1;
+        }
+        node = n.parent;
+    }
+
+    count
 }
 
 fn coded(msg: &str, code: &str) -> Error {

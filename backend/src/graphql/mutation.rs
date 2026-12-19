@@ -14,28 +14,14 @@ use uuid::Uuid;
 use crate::{
     graphql::{
         coded, coded_with, db_err, forbidden, get_db, get_user,
+        guards::{
+            ActiveBoardGuard, ActiveTaskGuard, AdminGuard, Role, SelfOrAdminGuard, TimeEntryGuard,
+            viewer_role,
+        },
         models::{board::Board, task::Task, time_tracking_entry::TimeTrackingEntry, user::User},
     },
     models::{self, user::new_invite},
 };
-
-fn ensure_not_archived(board: &models::board::Model) -> Result<()> {
-    if board.archived_at.is_some() {
-        return Err(coded("Board archived", "BOARD_ARCHIVED"));
-    }
-
-    Ok(())
-}
-
-async fn ensure_board_writable(db: &impl ConnectionTrait, board_id: i32) -> Result<()> {
-    let board = models::board::Entity::find_by_id(board_id)
-        .one(db)
-        .await
-        .map_err(db_err)?
-        .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
-
-    ensure_not_archived(&board)
-}
 
 async fn ensure_status_exists(db: &impl ConnectionTrait, board_id: i32, name: &str) -> Result<()> {
     models::board_task_status::Entity::find()
@@ -161,6 +147,23 @@ async fn insert_revision(
     Ok(())
 }
 
+async fn set_invite(
+    db: &impl ConnectionTrait,
+    user_id: Uuid,
+    code: Option<String>,
+) -> Result<User> {
+    let mut user = models::user::Entity::find_by_id(user_id)
+        .one(db)
+        .await
+        .map_err(db_err)?
+        .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?
+        .into_active_model();
+
+    user.invite_code = Set(code);
+
+    Ok(User::from(user.update(db).await.map_err(db_err)?))
+}
+
 async fn latest_description(db: &impl ConnectionTrait, task_id: i32) -> Result<Option<String>> {
     Ok(models::revision::Entity::find()
         .filter(models::revision::Column::TaskId.eq(task_id))
@@ -243,6 +246,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "AdminGuard")]
     async fn create_user(
         &self,
         ctx: &Context<'_>,
@@ -250,11 +254,6 @@ impl MutationRoot {
         #[graphql(default, validator(custom = "validators::Handle"))] handle: Option<String>,
     ) -> Result<User> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        if !user.is_admin {
-            return Err(forbidden());
-        }
 
         let tx = db.begin().await.map_err(db_err)?;
 
@@ -291,6 +290,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "SelfOrAdminGuard(user_id)")]
     async fn update_user(
         &self,
         ctx: &Context<'_>,
@@ -298,11 +298,6 @@ impl MutationRoot {
         input: UpdateUserInput,
     ) -> Result<User> {
         let db = get_db(ctx);
-        let viewer = get_user(ctx);
-
-        if !(viewer.is_admin || viewer.id == user_id) {
-            return Err(forbidden());
-        }
 
         let tx = db.begin().await.map_err(db_err)?;
 
@@ -322,6 +317,7 @@ impl MutationRoot {
         };
 
         if let Some(is_disabled) = input.is_disabled {
+            let viewer = get_user(ctx);
             if !viewer.is_admin || is_admin {
                 return Err(forbidden());
             }
@@ -362,26 +358,20 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "AdminGuard")]
     async fn create_board(
         &self,
         ctx: &Context<'_>,
         #[graphql(validator(custom = "validators::BoardName"))] name: String,
     ) -> Result<Board> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        if !user.is_admin {
-            return Err(forbidden());
-        }
-
-        let tx = db.begin().await.map_err(db_err)?;
 
         let board = models::board::ActiveModel {
             name: Set(name),
             ..Default::default()
         };
 
-        let board = match board.insert(&tx).await {
+        let board = match board.insert(db).await {
             Ok(board) => board,
             Err(err) => {
                 if let Some(SqlErr::UniqueConstraintViolation(_)) = err.sql_err() {
@@ -391,16 +381,6 @@ impl MutationRoot {
                 return Err(db_err(err));
             }
         };
-
-        let access = models::board_access::ActiveModel {
-            board_id: Set(board.id),
-            user_id: Set(user.id),
-            is_moderator: Set(true),
-        };
-
-        access.insert(&tx).await.map_err(db_err)?;
-
-        tx.commit().await.map_err(db_err)?;
 
         tracing::Span::current().record("board.id", board.id);
 
@@ -417,6 +397,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, id)")]
     async fn update_board(
         &self,
         ctx: &Context<'_>,
@@ -426,19 +407,8 @@ impl MutationRoot {
         let db = get_db(ctx);
         let user = get_user(ctx);
 
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none_or(|access| !access.is_moderator) {
-                return Err(forbidden());
-            }
-
-            if input.is_archived.is_some() {
-                return Err(forbidden());
-            }
+        if !user.is_admin && input.is_archived.is_some() {
+            return Err(forbidden());
         }
 
         let board = models::board::Entity::find_by_id(id)
@@ -482,6 +452,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Normal, board_id)")]
     async fn create_task(
         &self,
         ctx: &Context<'_>,
@@ -500,15 +471,6 @@ impl MutationRoot {
 
         let tx = db.begin().await.map_err(db_err)?;
 
-        if !user.is_admin {
-            models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(&tx)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-        }
-
-        ensure_board_writable(&tx, board_id).await?;
         ensure_status_exists(&tx, board_id, &status).await?;
 
         models::email::Entity::find_by_id(&author)
@@ -563,6 +525,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveTaskGuard(Role::Normal, id, input.is_archived == Some(false))")]
     async fn update_task(
         &self,
         ctx: &Context<'_>,
@@ -580,22 +543,14 @@ impl MutationRoot {
             .map_err(db_err)?
             .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
 
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(&tx)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
+        let board_id = task.board_id;
 
-            if task.archived_at.is_some()
-                && input.is_archived != Some(false)
-                && !access.is_moderator
-            {
-                return Err(coded("Task archived", "TASK_ARCHIVED"));
-            }
+        if task.archived_at.is_some()
+            && input.is_archived != Some(false)
+            && viewer_role(ctx, board_id).await? < Role::Moderator
+        {
+            return Err(coded("Task archived", "TASK_ARCHIVED"));
         }
-
-        ensure_board_writable(&tx, task.board_id).await?;
 
         let was_archived = task.archived_at.is_some();
         let mut task = task.into_active_model();
@@ -611,7 +566,7 @@ impl MutationRoot {
         }
 
         if let Some(status) = input.status {
-            ensure_status_exists(&tx, task.board_id.as_ref().to_owned(), &status).await?;
+            ensure_status_exists(&tx, board_id, &status).await?;
             task.status = Set(status);
         }
 
@@ -678,6 +633,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, board_id)")]
     async fn add_access(
         &self,
         ctx: &Context<'_>,
@@ -689,15 +645,8 @@ impl MutationRoot {
         let user = get_user(ctx);
         let tx = db.begin().await.map_err(db_err)?;
 
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(&tx)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none_or(|access| !access.is_moderator) {
-                return Err(forbidden());
-            }
+        if is_moderator && !user.is_admin {
+            return Err(forbidden());
         }
 
         let board = models::board::Entity::find_by_id(board_id)
@@ -759,6 +708,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, board_id)")]
     async fn remove_access(
         &self,
         ctx: &Context<'_>,
@@ -774,28 +724,17 @@ impl MutationRoot {
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
 
-        let target = models::board_access::Entity::find_by_id((board_id, user_id))
+        let Some(target) = models::board_access::Entity::find_by_id((board_id, user_id))
             .one(db)
             .await
-            .map_err(db_err)?;
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if board.archived_at.is_some()
-                || !access.is_some_and(|access| access.is_moderator)
-                || target.as_ref().is_some_and(|t| t.is_moderator)
-            {
-                return Err(forbidden());
-            }
-        }
-
-        let Some(target) = target else {
+            .map_err(db_err)?
+        else {
             return Ok(Board::from(board));
         };
+
+        if !user.is_admin && (board.archived_at.is_some() || target.is_moderator) {
+            return Err(forbidden());
+        }
 
         target.delete(db).await.map_err(db_err)?;
 
@@ -811,26 +750,9 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "SelfOrAdminGuard(user_id)")]
     async fn add_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
-        let db = get_db(ctx);
-        let current = get_user(ctx);
-
-        if !(current.is_admin || current.id == user_id) {
-            return Err(forbidden());
-        }
-
-        let mut user = models::user::Entity::find_by_id(user_id)
-            .one(db)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?
-            .into_active_model();
-
-        user.invite_code = Set(Some(new_invite()));
-
-        let user = user.update(db).await.map_err(db_err)?;
-
-        Ok(User::from(user))
+        set_invite(get_db(ctx), user_id, Some(new_invite())).await
     }
 
     #[instrument(
@@ -842,26 +764,9 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "SelfOrAdminGuard(user_id)")]
     async fn remove_invite(&self, ctx: &Context<'_>, user_id: Uuid) -> Result<User> {
-        let db = get_db(ctx);
-        let current = get_user(ctx);
-
-        if !(current.is_admin || current.id == user_id) {
-            return Err(forbidden());
-        }
-
-        let mut user = models::user::Entity::find_by_id(user_id)
-            .one(db)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(|| coded("User not found", "USER_NOT_FOUND"))?
-            .into_active_model();
-
-        user.invite_code = Set(None);
-
-        let user = user.update(db).await.map_err(db_err)?;
-
-        Ok(User::from(user))
+        set_invite(get_db(ctx), user_id, None).await
     }
 
     #[instrument(
@@ -873,6 +778,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, board_id)")]
     async fn add_task_status(
         &self,
         ctx: &Context<'_>,
@@ -882,26 +788,12 @@ impl MutationRoot {
         #[graphql(validator(custom = "validators::FiniteF32"))] priority: f32,
     ) -> Result<Board> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none_or(|access| !access.is_moderator) {
-                return Err(forbidden());
-            }
-        }
 
         let board = models::board::Entity::find_by_id(board_id)
             .one(db)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
-
-        ensure_not_archived(&board)?;
 
         let task_status = models::board_task_status::ActiveModel {
             board_id: Set(board_id),
@@ -933,6 +825,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveBoardGuard(Role::Moderator, board_id)")]
     async fn update_task_status(
         &self,
         ctx: &Context<'_>,
@@ -945,26 +838,12 @@ impl MutationRoot {
         }
 
         let db = get_db(ctx);
-        let user = get_user(ctx);
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none_or(|access| !access.is_moderator) {
-                return Err(forbidden());
-            }
-        }
 
         let board = models::board::Entity::find_by_id(board_id)
             .one(db)
             .await
             .map_err(db_err)?
             .ok_or_else(|| coded("Board not found", "BOARD_NOT_FOUND"))?;
-
-        ensure_not_archived(&board)?;
 
         // Primary key can change so update() doesn't work.
         let mut update = models::board_task_status::Entity::update_many()
@@ -1014,6 +893,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveTaskGuard(Role::Normal, task_id, true)")]
     async fn create_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -1028,25 +908,6 @@ impl MutationRoot {
 
         let db = get_db(ctx);
         let user = get_user(ctx);
-
-        let task = models::task::Entity::find_by_id(task_id)
-            .one(db)
-            .await
-            .map_err(db_err)?
-            .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?;
-
-            if access.is_none() {
-                return Err(forbidden());
-            }
-        }
-
-        ensure_board_writable(db, task.board_id).await?;
 
         let entry = models::time_tracking::ActiveModel {
             started_at: Set(started_at),
@@ -1073,6 +934,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "TimeEntryGuard(id)")]
     async fn update_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -1080,28 +942,12 @@ impl MutationRoot {
         input: UpdateTimeTrackingEntryInput,
     ) -> Result<TimeTrackingEntry> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
 
-        let Some(entry) = models::time_tracking::Entity::find_by_id(id)
+        let entry = models::time_tracking::Entity::find_by_id(id)
             .one(db)
             .await
             .map_err(db_err)?
-        else {
-            return Err(coded("Entry not found", "TIME_TRACKING_ENTRY_NOT_FOUND"));
-        };
-
-        if entry.user_id != Some(user.id) {
-            return Err(forbidden());
-        }
-
-        if let Some(task_id) = entry.task_id
-            && let Some(task) = models::task::Entity::find_by_id(task_id)
-                .one(db)
-                .await
-                .map_err(db_err)?
-        {
-            ensure_board_writable(db, task.board_id).await?;
-        }
+            .ok_or_else(|| coded("Entry not found", "TIME_TRACKING_ENTRY_NOT_FOUND"))?;
 
         let final_started_at = input.started_at.unwrap_or(entry.started_at);
         let final_finished_at = input.finished_at.unwrap_or(entry.finished_at);
@@ -1139,6 +985,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveTaskGuard(Role::Normal, task_id, true).and(TimeEntryGuard(id))")]
     async fn remove_task_time_tracking_entry(
         &self,
         ctx: &Context<'_>,
@@ -1146,7 +993,6 @@ impl MutationRoot {
         id: i32,
     ) -> Result<Option<Task>> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
 
         let Some(task) = models::task::Entity::find_by_id(task_id)
             .one(db)
@@ -1155,16 +1001,6 @@ impl MutationRoot {
         else {
             return Ok(None);
         };
-
-        if !user.is_admin {
-            models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-        }
-
-        ensure_board_writable(db, task.board_id).await?;
 
         let Some(entry) = models::time_tracking::Entity::find_by_id(id)
             .filter(models::time_tracking::Column::TaskId.eq(task_id))
@@ -1175,18 +1011,9 @@ impl MutationRoot {
             return Ok(None);
         };
 
-        if entry.user_id != Some(user.id) {
-            return Err(forbidden());
-        }
-
-        let task = models::task::Entity::find_by_id(task_id)
-            .one(db)
-            .await
-            .map_err(db_err)?;
-
         entry.into_active_model().delete(db).await.map_err(db_err)?;
 
-        Ok(task.map(Task::from))
+        Ok(Some(Task::from(task)))
     }
 
     #[instrument(
@@ -1199,6 +1026,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveTaskGuard(Role::Normal, task_id, false)")]
     async fn add_task_block(
         &self,
         ctx: &Context<'_>,
@@ -1206,48 +1034,29 @@ impl MutationRoot {
         blocked_by: i32,
     ) -> Result<Task> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
 
         if task_id == blocked_by {
             return Err(coded("Self block", "SELF_BLOCK"));
         }
 
-        let Some(task) = models::task::Entity::find_by_id(task_id)
+        let task = models::task::Entity::find_by_id(task_id)
             .one(db)
             .await
             .map_err(db_err)?
-        else {
-            return Err(coded("Task not found", "TASK_NOT_FOUND"));
-        };
+            .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
 
-        let Some(blocking_task) = models::task::Entity::find_by_id(blocked_by)
+        let blocking_task = models::task::Entity::find_by_id(blocked_by)
             .one(db)
             .await
             .map_err(db_err)?
-        else {
-            return Err(coded("Blocking task not found", "BLOCKING_TASK_NOT_FOUND"));
-        };
+            .filter(|t| t.board_id == task.board_id)
+            .ok_or_else(|| coded("Blocking task not found", "BLOCKING_TASK_NOT_FOUND"))?;
 
-        // Task not found on the same board.
-        if task.board_id != blocking_task.board_id {
-            return Err(coded("Blocking task not found", "BLOCKING_TASK_NOT_FOUND"));
+        if (blocking_task.archived_at.is_some() || task.archived_at.is_some())
+            && viewer_role(ctx, task.board_id).await? < Role::Moderator
+        {
+            return Err(coded("Task archived", "TASK_ARCHIVED"));
         }
-
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-
-            if (blocking_task.archived_at.is_some() || task.archived_at.is_some())
-                && !access.is_moderator
-            {
-                return Err(coded("Task archived", "TASK_ARCHIVED"));
-            }
-        }
-
-        ensure_board_writable(db, task.board_id).await?;
 
         // TODO: Why do we even use sea orm it was a terrible decision.
         let stmt = Statement::from_sql_and_values(
@@ -1296,6 +1105,7 @@ impl MutationRoot {
             otel.status_code = tracing::field::Empty,
         )
     )]
+    #[graphql(guard = "ActiveTaskGuard(Role::Normal, task_id, false)")]
     async fn remove_task_block(
         &self,
         ctx: &Context<'_>,
@@ -1303,29 +1113,16 @@ impl MutationRoot {
         blocked_by: i32,
     ) -> Result<Task> {
         let db = get_db(ctx);
-        let user = get_user(ctx);
 
-        let Some(task) = models::task::Entity::find_by_id(task_id)
+        let task = models::task::Entity::find_by_id(task_id)
             .one(db)
             .await
             .map_err(db_err)?
-        else {
-            return Err(coded("Task not found", "TASK_NOT_FOUND"));
-        };
+            .ok_or_else(|| coded("Task not found", "TASK_NOT_FOUND"))?;
 
-        if !user.is_admin {
-            let access = models::board_access::Entity::find_by_id((task.board_id, user.id))
-                .one(db)
-                .await
-                .map_err(db_err)?
-                .ok_or_else(forbidden)?;
-
-            if task.archived_at.is_some() && !access.is_moderator {
-                return Err(coded("Task archived", "TASK_ARCHIVED"));
-            }
+        if task.archived_at.is_some() && viewer_role(ctx, task.board_id).await? < Role::Moderator {
+            return Err(coded("Task archived", "TASK_ARCHIVED"));
         }
-
-        ensure_board_writable(db, task.board_id).await?;
 
         if let Some(block) = models::task_block::Entity::find_by_id((blocked_by, task_id))
             .one(db)
